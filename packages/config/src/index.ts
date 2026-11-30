@@ -4,12 +4,12 @@ export const configVersion = 1 as const;
 
 const networkConfigSchema = z
   .object({
-    bindAddress: z.string().ip().default('0.0.0.0'),
+    bindAddress: z.union([z.ipv4(), z.ipv6()]).default('0.0.0.0'),
     port: z.number().int().min(1).max(65_535).default(8080),
     mdnsEnabled: z.boolean().default(true),
   })
   .strict()
-  .default({});
+  .prefault({});
 
 const timingConfigSchema = z
   .object({
@@ -22,7 +22,7 @@ const timingConfigSchema = z
     updateIntervalMs: z.number().int().min(0).max(1000).default(50),
   })
   .strict()
-  .default({});
+  .prefault({});
 
 const capacityConfigSchema = z
   .object({
@@ -31,7 +31,7 @@ const capacityConfigSchema = z
     maxFailedAuthPerMinute: z.number().int().min(1).max(10_000).default(30),
   })
   .strict()
-  .default({});
+  .prefault({});
 
 const loggingConfigSchema = z
   .object({
@@ -39,7 +39,7 @@ const loggingConfigSchema = z
     retentionDays: z.number().int().min(1).max(90).default(7),
   })
   .strict()
-  .default({});
+  .prefault({});
 
 export const publisherConfigSchema = z
   .object({

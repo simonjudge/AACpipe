@@ -2,11 +2,78 @@ import { app, BrowserWindow, dialog, Menu, nativeImage, session, Tray } from 'el
 import path from 'node:path';
 import type { MvpPublisher } from './mvp.js';
 import { managementCookieName } from './management-access.js';
+import { OcrCompanion } from './ocr-companion.js';
 
 let publisher: MvpPublisher | undefined;
 let tray: Tray | undefined;
 let window: BrowserWindow | undefined;
 let quitRequested = false;
+let ocr: OcrCompanion | undefined;
+
+function reportOcrError(error: unknown): void {
+  dialog.showErrorBox('AACpipe OCR', error instanceof Error ? error.message : String(error));
+}
+
+function ocrMenu(): Electron.MenuItemConstructorOptions[] {
+  return [
+    {
+      label: 'Enable OCR source',
+      type: 'checkbox',
+      checked: ocr?.enabled ?? false,
+      click: (item) => {
+        void ocr
+          ?.setEnabled(item.checked)
+          .then(updateMenus)
+          .catch((error: unknown) => {
+            reportOcrError(error);
+            updateMenus();
+          });
+      },
+    },
+    {
+      label: 'Configure OCR...',
+      click: () => {
+        void ocr?.configure().then(updateMenus).catch(reportOcrError);
+      },
+    },
+  ];
+}
+
+function updateMenus(): void {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: 'AACpipe',
+        submenu: [
+          { label: 'Open partner pairing', click: openManagementWindow },
+          { label: 'Quit AACpipe', click: () => app.quit() },
+        ],
+      },
+      { label: 'OCR source', submenu: ocrMenu() },
+    ]),
+  );
+  tray?.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open partner pairing', click: openManagementWindow },
+      { label: 'New one-time pairing', click: createOneTimePairing },
+      { label: 'OCR source', submenu: ocrMenu() },
+      {
+        label: 'About AACpipe',
+        click: () => {
+          void dialog.showMessageBox({
+            type: 'info',
+            title: 'About AACpipe',
+            message: `AACpipe ${app.getVersion()} (experimental preview)`,
+            detail:
+              'Simon Judge | MIT licence\nAn additional AAC partner display for trusted local networks.\nUnsigned preview; not a replacement for normal AAC speech or communication.',
+          });
+        },
+      },
+      { type: 'separator' },
+      { label: 'Quit AACpipe', click: () => app.quit() },
+    ]),
+  );
+}
 
 function createTrayIcon(): Electron.NativeImage {
   const icon = nativeImage.createFromPath(path.join(app.getAppPath(), 'build', 'icon.png'));
@@ -51,7 +118,7 @@ function openManagementWindow(): void {
     minWidth: 600,
     minHeight: 480,
     title: 'AACpipe partner pairing',
-    autoHideMenuBar: true,
+    autoHideMenuBar: false,
     icon: createTrayIcon(),
     webPreferences: {
       contextIsolation: true,
@@ -148,26 +215,19 @@ async function startApplication(): Promise<void> {
 
   tray = new Tray(createTrayIcon());
   tray.setToolTip('AACpipe Publisher');
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Open partner pairing', click: openManagementWindow },
-      { label: 'New one-time pairing', click: createOneTimePairing },
-      {
-        label: 'About AACpipe',
-        click: () => {
-          void dialog.showMessageBox({
-            type: 'info',
-            title: 'About AACpipe',
-            message: `AACpipe ${app.getVersion()} (experimental preview)`,
-            detail:
-              'Simon Judge | MIT licence\nAn additional AAC partner display for trusted local networks.\nUnsigned preview; not a replacement for normal AAC speech or communication.',
-          });
-        },
-      },
-      { type: 'separator' },
-      { label: 'Quit AACpipe', click: () => app.quit() },
-    ]),
+  ocr = new OcrCompanion(
+    app.isPackaged
+      ? path.join(path.dirname(app.getPath('exe')), 'ocr', 'aacpipe-ocr.exe')
+      : path.join(app.getAppPath(), 'release', 'aacpipe-ocr', 'aacpipe-ocr.exe'),
+    process.env['AACPIPE_DATA_DIR'] ?? app.getPath('userData'),
+    reportOcrError,
   );
+  try {
+    await ocr.initialize();
+  } catch (error) {
+    reportOcrError(error);
+  }
+  updateMenus();
   tray.on('double-click', openManagementWindow);
   // The bridge passes --hidden when it starts AACpipe for a Grid content command.
   if (!process.argv.includes('--hidden')) openManagementWindow();
@@ -182,8 +242,10 @@ if (!ownsApplicationLock) {
     if (quitRequested || publisher === undefined) return;
     event.preventDefault();
     quitRequested = true;
-    void publisher
-      .close()
+    void (async () => {
+      await ocr?.stop();
+      await publisher.close();
+    })()
       .then(() => {
         tray?.destroy();
         tray = undefined;

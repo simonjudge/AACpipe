@@ -128,11 +128,53 @@ A signed installer remains later work.
 
 ## Build and install the Grid 3 test package
 
-The unsigned per-user Windows installer is built with:
+The optional OCR companion has its own portable build and .NET prerequisites.
+See [standalone OCR development and setup](ocr.md). It does not change the
+Publisher installer or existing Grid command defaults.
+
+From the repository root, install the dependencies and build the unsigned
+per-user Windows installer:
 
 ```powershell
+npm ci
 npm run package
 ```
+
+The installer and its SHA-256 checksum are written to `release`. For the full
+release checks, including the packaged smoke test, see the
+[release checklist](release-checklist.md).
+
+### GitHub Actions builds
+
+After these workflow changes are pushed, every push builds the installer in
+**Windows preview package** and the separate OCR companion in **Foundation**.
+Pull requests also run Foundation; the installer workflow runs for pull
+requests affecting its configured paths. To start both builds manually:
+
+1. Open the repository's **Actions** tab.
+2. Select **Windows preview package**, then **Run workflow**, choose the
+   branch and select **Run workflow**.
+3. Repeat with **Foundation** to build the OCR companion.
+4. Open each successful run and download its artifact: `aacpipe-windows-preview`
+   for the installer, checksum and notices, and `aacpipe-windows-ocr` for the
+   complete portable OCR directory.
+
+Alternatively, run these commands from the repository root, replacing `main`
+with the branch to build:
+
+```powershell
+gh workflow run preview.yml --ref main
+gh workflow run foundation.yml --ref main
+```
+
+The new Foundation manual trigger becomes available after that workflow change
+reaches the default branch. The builds use the selected committed branch, not
+uncommitted local changes.
+Artifacts are temporary GitHub Actions downloads, not published releases; the
+builds are unsigned. The OCR companion needs its entire downloaded directory,
+not only its executable.
+
+### Install the package
 
 Install the `AACpipe Setup 0.1.0-preview.1.exe` artifact from `release`. The app starts
 with a tray icon and opens the pairing window. Closing that window hides the

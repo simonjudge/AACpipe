@@ -7,6 +7,8 @@ The AAC user sets up a channel and the user navigates to this using a QR code.
 
 **Experimental Windows preview: `0.1.0-preview.1`.** Not a replacement for the
 user's normal AAC communication. This preview is unsigned.
+The current implementation is the intended **v1 proof of concept** for trusted
+private networks; this product-scope decision does not change the package version.
 
 I have made this for a specific couple of people as an experiment.  Inspired by
 Meredith Miguel's work and the uptake of partner screens.  This is intended to
@@ -24,7 +26,7 @@ clipboard.  It will be easier to implement in Mind Express via Python calls and
 > network, not public Wi-Fi. Read [Security](SECURITY.md) and
 > [Privacy](docs/privacy.md).
 
-** In other words - ASSUME THAT SOMEONE CAN READ WHAT IS SENT via AACPipe. **
+**In other words, assume that someone can read what is sent via AACpipe.**
 This is similar to someone who might be able to hear what you say if they stood 
 nearby, or outside your house, but theoretically worse if someone has hacked into
  your network then they'd be able to read this from anywhere (but then they'd 
@@ -66,6 +68,20 @@ nearby, or outside your house, but theoretically worse if someone has hacked int
     
 
 ## Pairings and controls
+
+### Optional OCR integration
+
+An experimental [OCR source](docs/ocr.md) can read a fixed-layout
+AAC message bar without clipboard access. It finds the AAC window (such as
+Grid 3) and its chat area automatically (graphic symbols are ignored); confirm
+or adjust the area, calibrate the empty message, and share stable text changes
+through
+the existing bridge. Enable it from **OCR source > Configure OCR...** in AACpipe's
+menu or tray. The installer includes OCR; no bridge path is needed. It remembers
+the selected window and area and automatically shares while that area is visible.
+Recognition runs separately from AACpipe and must not run alongside
+other content-producing Grid/direct integrations. See the guide for build,
+setup, privacy and capture limitations.
 
 - Use **New permanent pairing** for a known partner: give it a distinct name.
   Its browser remembers the pairing through reloads/restarts.
@@ -119,5 +135,6 @@ notices and Electron/Chromium licence files.
 - [Preview release notes](docs/releases/0.1.0-preview.1.md)
 - [Acceptance checks](docs/acceptance-tests.md)
 - [Release checklist](docs/release-checklist.md)
+- [Roadmap: v1 scope and future native receiver/Bluetooth options](docs/roadmap.md)
 - [Development](docs/development.md) and [contributing](CONTRIBUTING.md)
 - [Protocol](AACPipe%20Partner%20Screen%20App%20Protocol.md)

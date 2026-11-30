@@ -20,6 +20,18 @@ normal communication or speech output. Always keep that normal route available.
 
 ## Stored data
 
+The optional [OCR companion](ocr.md) processes the selected application window
+locally and sends only recognised text through the bridge. It saves configuration
+separately under `%LOCALAPPDATA%\AACpipe.Ocr`, not screenshots, blank calibration
+images or recognised message history. Settings include the selected window title,
+capture rectangles, empty-bar background colours and automatic-sharing consent.
+AACpipe also remembers whether the optional OCR source is enabled.
+Its on-screen preview and process memory can contain
+communication content. OCR shares only text recognised inside the user-selected
+chat area; graphic symbols are ignored and not shared. When an AAC app refuses
+window capture (for example Grid 3), OCR copies the visible screen pixels of
+that window's client area, in memory only.
+
 - Windows: permanent pairing metadata and DPAPI-protected secrets,
   revocation tombstones and discovery identity under `%LOCALAPPDATA%\AACpipe`.
   Message text is held in memory, not intentionally saved as history.

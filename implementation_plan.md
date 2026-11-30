@@ -1,8 +1,8 @@
 # AACpipe Implementation Plan
 
-**Plan status:** First-public-preview polish implemented; installer and packaged smoke validation prepared. Physical phone/hotspot and clean-VM install lifecycle acceptance remain release gates.<br>
-**Target release:** v0.1.0-preview.1 Windows / Grid 3<br>
-**Last updated:** 2026-10-21<br>
+**Plan status:** Current implementation is the intended v1 private-network proof of concept; physical phone/hotspot and clean-VM install lifecycle acceptance remain release gates.<br>
+**Current package version:** v0.1.0-preview.1 Windows / Grid 3; v1 is the product scope, not a package-version change or publication.<br>
+**Last updated:** 2026-11-30<br>
 **Protocol source:** [AACPipe Partner Screen App Protocol.md](./AACPipe%20Partner%20Screen%20App%20Protocol.md)
 
 **Current gate:** Do not begin further product work until the test package has been tried with Grid 3 and the results reviewed.
@@ -29,9 +29,13 @@
       labelled unsigned preview; physical testing deferred by choice.
 - [ ] Explicit publication approval.
 
-The maintainer accepted trusted-network-only preview scope after review of
-the HTTP bootstrap attack; authenticated HTTPS/WSS/bootstrap is a gate before a
-broader supported release. See [review](docs/security-review.md),
+The maintainer chose the current trusted-network implementation as the v1 proof
+of concept, with explicit transmission-security disclaimers. HTTPS is not a
+condition for that restricted scope. Authenticated HTTPS/WSS or an independently
+authenticated receiver/bootstrap remains a gate before claiming protection
+against active network attackers. Future native-receiver and Bluetooth options,
+their dependencies and undecided choices are detailed in the
+[roadmap](docs/roadmap.md). See also [review](docs/security-review.md),
 [acceptance](docs/acceptance-tests.md) and [release checklist](docs/release-checklist.md).
 
 This is the working delivery plan for AACpipe. Update it throughout development:
@@ -44,7 +48,7 @@ This is the working delivery plan for AACpipe. Update it throughout development:
 
 ## 1. Product Scope
 
-### v0.1 goals
+### Current v1 proof-of-concept goals (v0.1 package line)
 
 - Windows Publisher integrating initially with Grid 3.
 - Zero-install browser Subscriber on the same trusted network or device hotspot.
@@ -57,7 +61,7 @@ This is the working delivery plan for AACpipe. Update it throughout development:
 - Fully offline operation with no CDN, analytics, relay, or cloud dependency.
 - LOCAL transport profile, with the protocol kept compatible with a future SECURE profile.
 
-### Explicit v0.1 non-goals
+### Explicit v1 proof-of-concept non-goals
 
 - Partner suggestions or any partner-to-AAC content.
 - Multiple Subscribers on one channel.
@@ -66,7 +70,10 @@ This is the working delivery plan for AACpipe. Update it throughout development:
 - Internet relay or operation across separate networks.
 - Protection against an active attacker on the local network.
 - Installable PWA behavior.
-- Direct Grid 3 API integration or UI scraping.
+- Direct Grid 3 API integration. The separately documented OCR companion is an
+  optional experimental alternative, not a replacement for the bridge.
+- Bluetooth and native partner-receiver applications; see the future
+  [roadmap](docs/roadmap.md).
 
 ## 2. Recommended Technology Stack
 
@@ -663,8 +670,8 @@ During development, prefer targeted workspace commands before the full suite.
 | 2026-10-19 | Partner-page Forget is local-only; one-time pairing can start from the AACpipe window/tray or a Grid cell.                                                                                 | Keep the Subscriber receive-only per protocol; the AAC user stays in control of revocation.                          | Accepted              |
 | 2026-10-19 | Channel labels are unique (case-insensitive) and replace channel IDs for bridge revocation; window-created permanent pairings require a label, bridge pairings without one are auto-named. | Grid cells and AAC users can name partners instead of copying random IDs.                                            | Accepted              |
 | 2026-10-19 | Content bridge commands hide the pairing window by default; any command can carry `--show`/`--hide` (optional IPC `window` field), and either flag alone only shows/hides the window.      | Stop the AACpipe window covering Grid 3 while letting pairing cells bring it forward.                                | Accepted              |
-
 | 2026-10-21 | Recommend a persisted per-installation `.local` hostname, retaining labelled IP-address links for both channel types. No browser pairing migration is required. | Stable origins where mDNS works, with the already-tested IP path available on incompatible networks. | Accepted |
+| 2026-11-30 | Keep the current implementation as the v1 private-network proof of concept with transmission-security disclaimers; investigate an optional native partner receiver, direct TLS pairing and/or Bluetooth in a future version. | Preserve the existing low-friction browser approach while recording options for stronger authentication and direct connectivity. | Accepted direction; future design and platforms undecided |
 
 ## 10. Open Decisions
 
@@ -679,11 +686,16 @@ During development, prefer targeted workspace commands before the full suite.
 - [ ] Whether the management UI permits multiple one-partner channels simultaneously in v0.1.
 - [ ] Whether persistent pairing is disabled on browsers that cannot request or demonstrate durable storage.
 - [ ] Exact supported Grid 3 method for copying a new word versus the full message bar.
+- [ ] Future native partner receiver versus browser HTTPS, supported platforms,
+      direct TLS identity lifecycle, Bluetooth and possible full AAC app scope.
+      See [roadmap](docs/roadmap.md); none is a v1 implementation commitment.
+- [ ] When to assign an actual v1 package version and approve publication.
 
 ## 11. Change Log
 
 | Date       | Change                                                                                                                                                                                                                        |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-30 | Documented the current trusted-network proof of concept as v1 product scope and recorded optional future native receiver, direct TLS and Bluetooth investigation; package version and publication remain unchanged. |
 | 2026-10-21 | Added stable `.local` discovery using `@homebridge/ciao`, persisted collision-resolved identities, recommended hostname QR codes, and IP-address compatibility fallbacks. Discovery failures do not block Grid IPC or HTTP.   |
 | 2026-10-08 | Initial implementation plan created from protocol v0.1 and agreed Grid 3 command-bridge approach.                                                                                                                             |
 | 2026-10-08 | Completed local Milestone 1 validation after installing Rust stable 1.99.0 with rustfmt and clippy; generated Cargo.lock and cleared the Rust validation block.                                                               |
