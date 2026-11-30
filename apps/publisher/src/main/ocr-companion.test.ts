@@ -45,6 +45,9 @@ describe('optional OCR source', () => {
     expect(spawn.mock.calls[0]?.slice(0, 2)).toEqual(['ocr.exe', []]);
     const restored = new OcrCompanion('ocr.exe', directory, report);
     await restored.initialize();
+    expect(restored.enabled).toBe(true);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    await restored.start();
     expect(spawn.mock.calls[1]?.slice(0, 2)).toEqual(['ocr.exe', ['--background']]);
     await restored.configure();
     expect(spawn.mock.calls[2]?.[1]).toEqual([]);
@@ -55,6 +58,7 @@ describe('optional OCR source', () => {
     });
     const disabled = new OcrCompanion('ocr.exe', directory, report);
     await disabled.initialize();
+    await disabled.start();
     expect(spawn).toHaveBeenCalledTimes(4);
     expect(report).not.toHaveBeenCalled();
   });
@@ -89,7 +93,8 @@ describe('optional OCR source', () => {
       return child;
     });
     const source = new OcrCompanion('missing.exe', directory, vi.fn());
-    await expect(source.initialize()).rejects.toThrow('Reinstall');
+    await source.initialize();
+    await expect(source.start()).rejects.toThrow('Reinstall');
     await source.setEnabled(false);
     expect(source.enabled).toBe(false);
     expect(spawn).toHaveBeenCalledTimes(1);

@@ -36,6 +36,9 @@ export class OcrCompanion {
       throw new Error('Invalid OCR source settings. Open OCR setup to configure it again.');
     }
     this.enabled = settings.enabled;
+  }
+
+  async start(): Promise<void> {
     if (this.enabled) await this.launch(['--background']);
   }
 
@@ -47,13 +50,21 @@ export class OcrCompanion {
   }
 
   private async applyEnabled(enabled: boolean): Promise<void> {
-    if (enabled) await this.launch([]);
-    else await this.stopRunning();
-    await mkdir(path.dirname(this.settingsPath), { recursive: true });
-    const temporary = this.settingsPath + '.tmp';
-    await writeFile(temporary, JSON.stringify({ enabled }), { mode: 0o600 });
-    await rename(temporary, this.settingsPath);
-    this.enabled = enabled;
+    const previous = this.enabled;
+    // Reserve the input before spawning OCR; do not allow direct updates to race its first frame.
+    if (enabled) this.enabled = true;
+    try {
+      if (enabled) await this.launch([]);
+      else await this.stopRunning();
+      await mkdir(path.dirname(this.settingsPath), { recursive: true });
+      const temporary = this.settingsPath + '.tmp';
+      await writeFile(temporary, JSON.stringify({ enabled }), { mode: 0o600 });
+      await rename(temporary, this.settingsPath);
+      this.enabled = enabled;
+    } catch (error) {
+      this.enabled = previous;
+      throw error;
+    }
   }
 
   async configure(): Promise<void> {

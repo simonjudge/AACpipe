@@ -33,6 +33,7 @@ const baseRequest = z.object({
   v: z.literal(ipcVersion),
   id: requestId,
   window: z.enum(['show', 'hide']).optional(),
+  source: z.enum(['direct', 'ocr']).optional(),
 });
 
 const revokeRequestSchema = baseRequest
@@ -80,6 +81,7 @@ export const ipcResponseSchema = z.discriminatedUnion('ok', [
     revision,
     channels: boundedCount,
     subscribers: boundedCount,
+    source: z.enum(['direct', 'ocr']).optional(),
   }),
   z.object({
     v: z.literal(ipcVersion),

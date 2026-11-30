@@ -41,6 +41,8 @@ internal sealed class BridgeClient(string executable)
         start.ArgumentList.Add("--json");
         start.ArgumentList.Add("--preserve-window");
         start.ArgumentList.Add("--no-autostart");
+        start.ArgumentList.Add("--source");
+        start.ArgumentList.Add("ocr");
         using var process = Process.Start(start) ?? throw new IOException("Could not start the AACpipe bridge.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -83,7 +85,9 @@ internal sealed class BridgeClient(string executable)
                     System.Globalization.CultureInfo.InvariantCulture, out var number) ||
                 number.ToString(System.Globalization.CultureInfo.InvariantCulture) != revision)
                 throw new IOException("Invalid bridge snapshot.");
-            return new BridgeSnapshot(state, revision);
+            var source = root.TryGetProperty("source", out var sourceProperty) ? sourceProperty.GetString() : null;
+            if (source is not (null or "direct" or "ocr")) throw new IOException("Invalid bridge content source.");
+            return new BridgeSnapshot(state, revision, source);
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
@@ -92,4 +96,4 @@ internal sealed class BridgeClient(string executable)
     }
 }
 
-internal sealed record BridgeSnapshot(string State, string Revision);
+internal sealed record BridgeSnapshot(string State, string Revision, string? Source = null);

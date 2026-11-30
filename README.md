@@ -74,13 +74,12 @@ nearby, or outside your house, but theoretically worse if someone has hacked int
 An experimental [OCR source](docs/ocr.md) can read a fixed-layout
 AAC message bar without clipboard access. It finds the AAC window (such as
 Grid 3) and its chat area automatically (graphic symbols are ignored); confirm
-or adjust the area, calibrate the empty message, and share stable text changes
-through
+the suggestion, capture with an empty message bar, then Start to share stable text changes through
 the existing bridge. Enable it from **OCR source > Configure OCR...** in AACpipe's
 menu or tray. The installer includes OCR; no bridge path is needed. It remembers
 the selected window and area and automatically shares while that area is visible.
-Recognition runs separately from AACpipe and must not run alongside
-other content-producing Grid/direct integrations. See the guide for build,
+Recognition runs separately from AACpipe. AACpipe enforces the selected source,
+refusing direct content updates while OCR is enabled. See the guide for build,
 setup, privacy and capture limitations.
 
 - Use **New permanent pairing** for a known partner: give it a distinct name.

@@ -89,6 +89,23 @@ async function checkOcrSource() {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
+  assert.equal(
+    await bridge(
+      '--sentence',
+      '--text',
+      'Synthetic OCR message',
+      '--source',
+      'ocr',
+      '--preserve-window',
+    ),
+    0,
+  );
+  assert.equal(
+    await bridge('--sentence', '--text', 'Refused direct message', '--preserve-window'),
+    6,
+  );
+  assert.equal(await bridge('--clear', '--preserve-window'), 6);
+  assert.equal(await bridge('--status', '--preserve-window'), 0);
   await app.evaluate(({ Menu }) => {
     const menu = Menu.getApplicationMenu()?.items.find((item) => item.label === 'OCR source');
     const enable = menu?.submenu?.items.find((item) => item.label === 'Enable OCR source');
@@ -100,10 +117,14 @@ async function checkOcrSource() {
     assert(attempt < 99, 'Disabling the packaged OCR source did not complete');
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  assert.equal(await bridge('--clear', '--source', 'ocr', '--preserve-window'), 6);
+  assert.equal(await bridge('--clear', '--preserve-window'), 0);
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.focus();
   });
-  console.log('Packaged OCR: bundled component, configuration menu, enable and disable PASS');
+  console.log(
+    'Packaged OCR: bundled component, configuration menu, source exclusion, enable and disable PASS',
+  );
 }
 
 async function checkPublisherFlow(page) {

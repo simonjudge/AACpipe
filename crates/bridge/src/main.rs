@@ -68,6 +68,8 @@ struct Cli {
     preserve_window: bool,
     #[arg(long)]
     no_autostart: bool,
+    #[arg(long, value_parser = ["direct", "ocr"])]
+    source: Option<String>,
     #[arg(long, default_value_t = DEFAULT_TIMEOUT_MS, value_parser = clap::value_parser!(u32).range(100..=30_000))]
     timeout: u32,
 }
@@ -101,6 +103,7 @@ impl WindowRequest {
 
 #[derive(Debug)]
 struct ValidatedCli {
+    source: Option<String>,
     action: Action,
     text: Option<String>,
     text_stdin: bool,
@@ -113,6 +116,8 @@ struct ValidatedCli {
 
 #[derive(Debug, Serialize)]
 struct Request {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
     v: u8,
     id: String,
     cmd: &'static str,
@@ -141,6 +146,8 @@ enum Response {
         revision: String,
         channels: u32,
         subscribers: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
     },
     Failure {
         v: u8,
@@ -233,6 +240,7 @@ fn validate_cli(cli: Cli) -> Result<ValidatedCli, String> {
     });
 
     Ok(ValidatedCli {
+        source: cli.source,
         action,
         text: cli.text,
         text_stdin: cli.text_stdin,
@@ -259,6 +267,7 @@ fn build_request(
 ) -> Result<Request, (i32, String)> {
     let id = request_id();
     let mut request = Request {
+        source: command.source,
         v: 1,
         id,
         cmd: "status",
@@ -558,6 +567,28 @@ mod tests {
         Cli::try_parse_from(arguments)
             .map_err(|error| error.to_string())
             .and_then(validate_cli)
+    }
+
+    #[test]
+    fn forwards_optional_content_source_and_rejects_unknown_sources() {
+        for source in [None, Some("direct"), Some("ocr")] {
+            let mut args = vec!["bridge", "--status"];
+            if let Some(value) = source {
+                args.extend(["--source", value]);
+            }
+            let request = build_request(parse(&args).unwrap(), || unreachable!()).unwrap();
+            let json = serde_json::to_value(request).unwrap();
+            match source {
+                Some(value) => assert_eq!(json["source"], value),
+                None => assert!(json.get("source").is_none()),
+            }
+        }
+        assert!(parse(&["bridge", "--status", "--source", "other"]).is_err());
+        let response = validate_response(
+            r#"{"v":1,"id":"source","ok":true,"state":"IDLE","revision":"0","channels":0,"subscribers":0,"source":"ocr"}"#,
+            "source",
+        ).unwrap();
+        assert_eq!(serde_json::to_value(response).unwrap()["source"], "ocr");
     }
 
     #[test]

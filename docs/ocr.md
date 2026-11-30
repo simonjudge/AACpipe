@@ -42,7 +42,8 @@ Distribute the **entire** `release\aacpipe-ocr` directory, including `x64`,
 `tessdata`, .NET runtime files, notices and the updated bridge, not just the exe.
 This command also produces a standalone portable development build.
 `npm run package` includes the same companion under the installed app's `ocr`
-directory. For the portable build, run the usual AACpipe Publisher separately.
+directory. For the portable build, run the updated AACpipe app separately and
+select **Enable OCR source** in its menu so Publisher accepts OCR input.
 The included bridge deliberately **does not auto-start or restart** AACpipe.
 Quitting the Publisher must not cause OCR to launch it again.
 
@@ -58,32 +59,30 @@ installation step; the running companion never downloads models.
 ## Set up a message bar with symbols
 
 1. Start AACpipe and pair the partner normally.
-2. Disable Grid/direct **content-producing** bridge actions. Pairing, status and
-   management commands can remain. OCR must be the only composition writer.
-3. Open the AAC app in its intended fixed-size layout, then choose
-   **OCR source > Configure OCR...**. On first setup it picks the AAC window automatically (the application in the
-   saved profile, otherwise a known AAC application such as Grid 3, Mind Express,
-   TD Snap or Communicator), brings it to the front and captures it. If the
-   wrong window is chosen, pick another from the list (it is captured straight
-   away) or click **Capture**.
-4. The **chat area is found automatically** and shown as a green box: the
-   largest bordered or filled box across the top part of the window, which is
-   where AAC applications almost always put the message bar. A saved profile's
-   area takes precedence. Check that the box covers the whole chat area (every
-   line, symbols and labels included, across the full width where words can
-   appear). If it does not, drag **one rectangle** around it yourself; a new
-   drag replaces the current box. Use **Clear chat area** to start again.
-5. Clear the AAC message. Click **Calibrate EMPTY text** and confirm that the
-   selected area contains no text, symbols or placeholder. The empty reference
-   image is kept only in memory. For a solid background, its colour is saved so
-   calibration survives a restart. Patterned backgrounds require calibration
-   after each restart. A thin blinking text cursor is tolerated.
-6. Tick **"Grid/direct content
-   updates are disabled; OCR is the only composition source."** (sharing will
-   not start until it is ticked). With **Automatically share when the saved AAC
-   chat area is visible** enabled, sharing now starts automatically; otherwise
-   click **Start / resume sharing**. Settings are saved automatically.
-7. Compose and correct some invented messages. The read-only preview shows the
+2. Open the AAC app in its intended fixed-size layout, then choose
+   **OCR source > Configure OCR...**. AACpipe selects OCR as its composition
+   source and rejects content-producing commands from direct integrations.
+   Pairing, status and management commands remain available. No source-confirmation
+   checkbox is needed; disable **Enable OCR source** to return to direct input.
+3. Follow the three numbered setup actions:
+   - **1. Choose window**: check the suggested AAC window, or select another.
+     Choosing a window does not capture it. The saved application is preferred,
+     followed by known AAC apps such as Grid 3, Mind Express, TD Snap or Communicator.
+   - **2. Capture window (empty message bar)**: first clear the AAC message,
+     including symbols and placeholders. Capture finds the chat area (usually
+     a large rectangle near the top) and sets an empty reference in one action.
+     A saved area's geometry takes precedence. Check that the green box covers
+     every line, symbol and label across the full message bar.
+   - **3. Start**: AACpipe verifies that OCR is the selected source before sharing.
+     Capturing or calibrating alone does not start sharing.
+4. If the normal flow does not work, expand **Advanced options** at the bottom.
+   Drag one replacement rectangle around the entire chat area, clear the AAC
+   message, then choose **Recalibrate empty area** and confirm. These controls
+   also provide **Clear chat area**, language and automatic-sharing preferences.
+   Empty reference images stay in memory only. For a nearly solid background,
+   its colour is saved so calibration survives a restart; patterned backgrounds
+   need explicit recalibration after restart. A thin blinking cursor is tolerated.
+5. Compose and correct some invented messages. The read-only preview shows the
    latest readable text; status distinguishes recognition from bridge delivery.
    On subsequent AACpipe starts, the saved source is restored without bringing
    its window to the front. OCR waits while it is closed, minimised or covered,
@@ -137,8 +136,10 @@ and font size.
   correctness guarantee.
 - Unchanged text generates no extra content commands. A status probe approximately
   every two seconds checks the bridge and detects unexpected composition
-  state/revision changes. This is a safeguard, **not an atomic source lock**:
-  do not enable concurrent Grid and OCR updates.
+  state/revision changes. Publisher also enforces the selected source on every
+  content request: untagged/direct requests are refused while OCR is enabled,
+  and OCR requests are refused when it is disabled. Source tagging is local
+  routing, not authentication.
 - Automatic mode retries temporary capture/bridge failures. An unexpected
   Publisher composition change pauses sharing until you resume explicitly,
   to avoid overwriting another source. Resume observes fresh stable text,
@@ -189,7 +190,8 @@ detected reliably. Recalibrate after any such change. OCR reads only rendered
 content: it cannot reconstruct clipped, scrolled-off or hidden earlier words.
 
 Profiles remember the application process name, window title, window size, chat
-areas, language, single-source confirmation and automatic-sharing preference.
+areas, language and automatic-sharing preference. Source ownership is checked
+with Publisher, not trusted from a saved confirmation.
 OCR reconnects to that source after either application restarts. When several
 windows belong to that process, the saved title must identify one uniquely.
 Known AAC apps such as Grid may change their title with their page, so a sole

@@ -8,6 +8,60 @@ function payload(value: unknown): string {
 }
 
 describe('MVP bridge request handler', () => {
+  it('enforces the selected source without blocking management or mutating refused content', async () => {
+    let source: 'direct' | 'ocr' = 'ocr';
+    const handler = createMvpRequestHandler(await PublisherCore.create(), () => source);
+    const send = (command: object) =>
+      handler.processPayload(payload({ v: 1, id: 'source-test', ...command }));
+
+    await expect(send({ cmd: 'pair', channelType: 'persistent' })).resolves.toMatchObject({
+      ok: true,
+      source: 'ocr',
+      channels: 1,
+    });
+    for (const command of [
+      { cmd: 'sentence', text: 'wrong source' },
+      { cmd: 'word', text: 'wrong' },
+      { cmd: 'clear' },
+      { cmd: 'speak' },
+      { cmd: 'sentence', text: 'explicit direct', source: 'direct' },
+    ])
+      await expect(send(command)).resolves.toMatchObject({ ok: false, code: 6 });
+    await expect(send({ cmd: 'status' })).resolves.toMatchObject({
+      ok: true,
+      revision: '0',
+      state: 'IDLE',
+      source: 'ocr',
+    });
+    await expect(
+      send({ cmd: 'sentence', text: 'OCR message', source: 'ocr' }),
+    ).resolves.toMatchObject({ ok: true, revision: '1' });
+    source = 'direct';
+    await expect(send({ cmd: 'clear', source: 'ocr' })).resolves.toMatchObject({
+      ok: false,
+      code: 6,
+    });
+    await expect(send({ cmd: 'status', source: 'ocr' })).resolves.toMatchObject({
+      ok: true,
+      revision: '1',
+      state: 'COMPOSING',
+      source: 'direct',
+    });
+    await expect(send({ cmd: 'clear' })).resolves.toMatchObject({
+      ok: true,
+      revision: '2',
+      state: 'IDLE',
+    });
+    await expect(send({ cmd: 'revoke', all: true, source: 'ocr' })).resolves.toMatchObject({
+      ok: true,
+      channels: 0,
+    });
+    await expect(send({ cmd: 'status', source: 'invalid' })).resolves.toMatchObject({
+      ok: false,
+      code: 5,
+    });
+  });
+
   it('fans content out while managing persistent channels', async () => {
     const core = await PublisherCore.create();
     const handler = createMvpRequestHandler(core);

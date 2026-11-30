@@ -26,16 +26,32 @@ internal static class Program
             TestChatAreaFinder();
             TestProfile();
             TestRecognition(modelPath);
-            Console.WriteLine("  checking isolated automatic sharing");
-            TestAutomaticSharing(modelPath);
-            if (!args.Contains("--no-desktop"))
+            Exception? uiError = null;
+            using var context = new ApplicationContext();
+            void RunUiTests(object? sender, EventArgs e)
             {
-                Console.WriteLine("  checking window capture");
-                TestWindowCapture();
-                Console.WriteLine("  checking companion commands");
-                TestCompanionCommands();
+                Application.Idle -= RunUiTests;
+                try
+                {
+                    Console.WriteLine("  checking three-step setup");
+                    TestSetup(modelPath);
+                    Console.WriteLine("  checking isolated automatic sharing");
+                    TestAutomaticSharing(modelPath);
+                    if (!args.Contains("--no-desktop"))
+                    {
+                        Console.WriteLine("  checking window capture");
+                        TestWindowCapture();
+                        Console.WriteLine("  checking companion commands");
+                        TestCompanionCommands();
+                    }
+                    else Console.WriteLine("SKIP: desktop capture/lifecycle tests (--no-desktop).");
+                }
+                catch (Exception error) { uiError = error; }
+                finally { context.ExitThread(); }
             }
-            else Console.WriteLine("SKIP: desktop capture/lifecycle tests (--no-desktop).");
+            Application.Idle += RunUiTests;
+            Application.Run(context);
+            if (uiError is not null) throw new InvalidOperationException("UI fixture failed.", uiError);
             Console.WriteLine($"PASS: {passed} assertions.");
             return 0;
         }
@@ -95,7 +111,8 @@ internal static class Program
             "{}", "not JSON", """{"v":1,"ok":false}""",
             """{"v":1,"ok":true,"state":"OTHER","revision":"0"}""",
             """{"v":1,"ok":true,"state":"IDLE","revision":"01"}""",
-            """{"v":1,"ok":true,"state":"IDLE","revision":"18446744073709551616"}"""
+            """{"v":1,"ok":true,"state":"IDLE","revision":"18446744073709551616"}""",
+            """{"v":1,"ok":true,"state":"IDLE","revision":"0","source":"other"}"""
         }) Throws<IOException>(() => BridgeClient.ParseSnapshot(json), "reject invalid bridge snapshot");
     }
 
@@ -126,6 +143,8 @@ internal static class Program
     private static int FakeBridge(string[] args)
     {
         if (!args.Contains("--preserve-window") || !args.Contains("--no-autostart")) return 2;
+        var sourceIndex = Array.IndexOf(args, "--source");
+        if (sourceIndex < 0 || sourceIndex + 1 >= args.Length || args[sourceIndex + 1] != "ocr") return 2;
         var text = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false).ReadToEnd();
         if (text == "REFUSE") return 6;
         if (text == "WAIT") Thread.Sleep(10000);
@@ -141,8 +160,11 @@ internal static class Program
             v = 1,
             ok = true,
             state = clear || (status && log is null) ? "IDLE" : "COMPOSING",
-            revision = status || log is not null ? "42" : Encoding.UTF8.GetByteCount(text).ToString()
-        }));
+            revision = status || log is not null ? "42" : Encoding.UTF8.GetByteCount(text).ToString(),
+            source = Environment.GetEnvironmentVariable("AACPIPE_TEST_BRIDGE_SOURCE") is { } source
+                ? source == "missing" ? null : source
+                : "ocr"
+        }, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));
         return 0;
     }
 
@@ -478,6 +500,7 @@ internal static class Program
                 using var reader = new StreamReader(input);
                 return reader.ReadToEnd();
             }
+
             ocr = new MainForm(true, executable, modelPath, source);
             ocr.Show();
             WaitFor(() => Log().Contains("\"text\":\"Hello partner\""), "saved setup starts sharing automatically without selecting, calibrating or pressing Start");
@@ -539,6 +562,94 @@ internal static class Program
         }
     }
 
+    private static void TestSetup(string modelPath)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "aacpipe-ocr-setup-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        var previousDirectory = Environment.GetEnvironmentVariable("AACPIPE_DATA_DIR");
+        var previousLog = Environment.GetEnvironmentVariable("AACPIPE_TEST_BRIDGE_LOG");
+        var previousSource = Environment.GetEnvironmentVariable("AACPIPE_TEST_BRIDGE_SOURCE");
+        var log = Path.Combine(directory, "bridge.jsonl");
+        using var source = new SyntheticWindowSource();
+        static IEnumerable<Control> Descendants(Control root) =>
+            root.Controls.Cast<Control>().SelectMany(control => new[] { control }.Concat(Descendants(control)));
+        string Log()
+        {
+            if (!File.Exists(log)) return "";
+            using var input = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(input);
+            return reader.ReadToEnd();
+        }
+        try
+        {
+            Environment.SetEnvironmentVariable("AACPIPE_DATA_DIR", directory);
+            Environment.SetEnvironmentVariable("AACPIPE_TEST_BRIDGE_LOG", log);
+            using var setup = new MainForm(false, Environment.ProcessPath!, modelPath, source);
+            setup.Show();
+            var controls = Descendants(setup).ToList();
+            var start = controls.OfType<Button>().Single(button => button.Text == "3. Start");
+            var capture = controls.OfType<Button>().Single(button => button.Text.StartsWith("2. Capture"));
+            var windows = controls.OfType<ComboBox>().Single();
+            var advanced = controls.OfType<CheckBox>().Single(box => box.Text.StartsWith("Advanced options"));
+            windows.SelectedIndex = 0;
+            PumpFor(350);
+            Check(source.FramesCaptured == 0 && !start.Enabled && !File.Exists(log), "choosing a window does not capture or share");
+            capture.PerformClick();
+            WaitFor(() => capture.Enabled && advanced.Checked && source.FramesCaptured == 1 &&
+                setup.Controls.OfType<Label>().Any(label => label.Text.StartsWith("Captured ")), "step 2 captures one setup frame");
+            Check(!start.Enabled && advanced.Checked, "a missing area opens Advanced without accepting a populated message: " +
+                $"start={start.Enabled}, advanced={advanced.Checked}, " +
+                string.Join(" / ", setup.Controls.OfType<Label>().Select(label => label.Text)));
+            source.SetSetupBar();
+            capture.PerformClick();
+            WaitFor(() => start.Enabled, "step 2 finds and calibrates an empty chat bar without a saved profile");
+            Check(controls.OfType<BandSelector>().Single().Bands.Count == 1, "the guessed chat area is available for Advanced correction");
+            source.SetText([["Hello", "partner"]]);
+            var beforePopulated = source.FramesCaptured;
+            capture.PerformClick();
+            WaitFor(() => capture.Enabled && source.FramesCaptured > beforePopulated &&
+                setup.Controls.OfType<Label>().Any(label => label.Text.Contains("Clear the message and capture again")), "capture of the populated saved area completes");
+            Check(!start.Enabled, "a populated message bar is not accepted as the empty reference");
+            source.SetText([]);
+            var frames = source.FramesCaptured;
+            capture.PerformClick();
+            WaitFor(() => start.Enabled, "capture of an empty saved area sets its blank reference");
+            PumpFor(400);
+            Check(source.FramesCaptured == frames + 1 && !File.Exists(log), "calibration does not start sharing before step 3");
+            foreach (var refusedSource in new[] { "direct", "missing" })
+            {
+                Environment.SetEnvironmentVariable("AACPIPE_TEST_BRIDGE_SOURCE", refusedSource);
+                start.PerformClick();
+                WaitFor(() => start.Enabled && setup.Controls.OfType<Label>().Any(label => label.Text.Contains("Enable OCR source")),
+                    "Start refuses a Publisher without confirmed OCR ownership: " + refusedSource);
+            }
+            Check(source.FramesCaptured == frames + 1, "source refusal performs no OCR capture");
+            Environment.SetEnvironmentVariable("AACPIPE_TEST_BRIDGE_SOURCE", "ocr");
+            source.SetText([["Hello", "partner"]]);
+            start.PerformClick();
+            try
+            {
+                WaitFor(() => Log().Contains("\"text\":\"Hello partner\""),
+                    "step 3 verifies OCR ownership and shares stable text");
+            }
+            catch
+            {
+                Console.Error.WriteLine("Setup fixture: " +
+                    string.Join(" / ", setup.Controls.OfType<Label>().Select(label => label.Text)) +
+                    $" Frames: {source.FramesCaptured}. Bridge: " + Log());
+                throw;
+            }
+            setup.Shutdown();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AACPIPE_DATA_DIR", previousDirectory);
+            Environment.SetEnvironmentVariable("AACPIPE_TEST_BRIDGE_LOG", previousLog);
+            Environment.SetEnvironmentVariable("AACPIPE_TEST_BRIDGE_SOURCE", previousSource);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private sealed class SyntheticWindowSource : IOcrWindowSource, IDisposable
     {
         private readonly object sync = new();
@@ -556,6 +667,9 @@ internal static class Program
             lock (sync) return available && profile.WindowTitle == window.Title ? window : null;
         }
         public bool IsAvailable(WindowTarget target) { lock (sync) return available && target == window; }
+        public void BringToFront(WindowTarget target) { }
+        public (Bitmap Frame, CaptureMode Mode) CaptureForSetup(WindowTarget target) =>
+            Capture(target, CaptureMode.Screen, new Size(1000, 300), []);
         public void RequireVisible(WindowTarget target, Size expectedSize, IReadOnlyList<Rectangle> regions)
         {
             lock (sync)
@@ -591,6 +705,17 @@ internal static class Program
             {
                 frame.Dispose();
                 frame = ChatBar(new Size(1000, 300), text);
+            }
+        }
+        internal void SetSetupBar()
+        {
+            lock (sync)
+            {
+                frame.Dispose();
+                frame = new Bitmap(1000, 300);
+                using var graphics = Graphics.FromImage(frame);
+                graphics.Clear(Color.LightGray);
+                graphics.FillRectangle(Brushes.White, 10, 10, 980, 130);
             }
         }
         public void Dispose() { lock (sync) frame.Dispose(); }

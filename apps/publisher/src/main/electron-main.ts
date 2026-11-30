@@ -190,11 +190,26 @@ async function startApplication(): Promise<void> {
     'native',
     'aacpipe_win32_native.node',
   );
+  ocr = new OcrCompanion(
+    app.isPackaged
+      ? path.join(path.dirname(app.getPath('exe')), 'ocr', 'aacpipe-ocr.exe')
+      : path.join(app.getAppPath(), 'release', 'aacpipe-ocr', 'aacpipe-ocr.exe'),
+    process.env['AACPIPE_DATA_DIR'] ?? app.getPath('userData'),
+    reportOcrError,
+  );
+  try {
+    await ocr.initialize();
+  } catch (error) {
+    reportOcrError(error);
+  }
   const { startMvp } = await import('./mvp.js');
-  publisher = await startMvp((error) => {
-    dialog.showErrorBox('AACpipe Publisher stopped', error.message);
-    app.quit();
-  });
+  publisher = await startMvp(
+    (error) => {
+      dialog.showErrorBox('AACpipe Publisher stopped', error.message);
+      app.quit();
+    },
+    () => (ocr?.enabled ? 'ocr' : 'direct'),
+  );
   if (publisher === undefined) {
     app.quit();
     return;
@@ -215,15 +230,8 @@ async function startApplication(): Promise<void> {
 
   tray = new Tray(createTrayIcon());
   tray.setToolTip('AACpipe Publisher');
-  ocr = new OcrCompanion(
-    app.isPackaged
-      ? path.join(path.dirname(app.getPath('exe')), 'ocr', 'aacpipe-ocr.exe')
-      : path.join(app.getAppPath(), 'release', 'aacpipe-ocr', 'aacpipe-ocr.exe'),
-    process.env['AACPIPE_DATA_DIR'] ?? app.getPath('userData'),
-    reportOcrError,
-  );
   try {
-    await ocr.initialize();
+    await ocr.start();
   } catch (error) {
     reportOcrError(error);
   }

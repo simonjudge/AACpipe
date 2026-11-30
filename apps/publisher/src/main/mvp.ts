@@ -397,6 +397,7 @@ async function managementPage(
 
 export async function startMvp(
   onFatalError?: (error: Error) => void,
+  activeSource?: () => 'direct' | 'ocr',
 ): Promise<MvpPublisher | undefined> {
   if (!instanceLock.isOwner) {
     console.log('AACpipe Publisher: another Publisher instance is already running');
@@ -405,7 +406,7 @@ export async function startMvp(
   await mkdir(dataDirectory, { recursive: true });
   const core = await PublisherCore.create(channelFile);
   if (core.registry.list().length === 0) await core.pair('persistent');
-  const handler = createMvpRequestHandler(core);
+  const handler = createMvpRequestHandler(core, activeSource);
   const webSocketServer = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
   const changeListeners: Array<(change: ChannelChange) => void> = [];
   const notifyChannels = (change: ChannelChange): void => {

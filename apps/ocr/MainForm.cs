@@ -11,7 +11,8 @@ internal sealed class MainForm : Form
     private readonly BandSelector selector = new() { Dock = DockStyle.Fill };
     private readonly TextBox preview = new() { Dock = DockStyle.Bottom, Height = 65, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
     private readonly Label status = new() { Dock = DockStyle.Bottom, Height = 76, Text = "Looking for the AAC window...", Padding = new Padding(5) };
-    private readonly CheckBox soleSource = new() { Text = "Grid/direct content updates are disabled; OCR is the only composition source.", AutoSize = true };
+    private readonly FlowLayoutPanel advanced = new() { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(5), Visible = false };
+    private readonly CheckBox advancedToggle = new() { Text = "Advanced options (if the steps above do not work)", Dock = DockStyle.Bottom, AutoSize = true };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 250 };
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly TextTracker tracker = new();
@@ -47,19 +48,18 @@ internal sealed class MainForm : Form
         Text = "AACpipe OCR - local chat-area text capture";
         Size = new Size(1080, 760);
         MinimumSize = new Size(850, 620);
-        var setup = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(5) };
-        AddSetup(setup, windows);
-        AddSetup(setup, Button("Refresh windows", RefreshWindows));
-        AddSetup(setup, Button("Capture", CaptureSelection));
-        AddSetup(setup, Button("Clear chat area", () => selector.ClearBands()));
-        AddSetup(setup, new Label { Text = "Language:", AutoSize = true, Padding = new Padding(0, 7, 0, 0) });
-        AddSetup(setup, language);
-        AddSetup(setup, Button("Calibrate EMPTY text", Calibrate));
-        var preferences = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(5) };
-        AddSetup(preferences, autoShare);
-        AddSetup(preferences, soleSource);
+        var setup = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(5) };
+        var choose = new FlowLayoutPanel { AutoSize = true };
+        AddSetup(choose, new Label { Text = "1. Choose window", Width = 160, Padding = new Padding(0, 7, 0, 0) });
+        AddSetup(choose, windows);
+        AddSetup(choose, Button("Refresh windows", RefreshWindows));
+        setup.Controls.Add(choose);
+        var capture = new FlowLayoutPanel { AutoSize = true };
+        AddSetup(capture, Button("2. Capture window (empty message bar)", CaptureSelection));
+        capture.Controls.Add(new Label { Text = "Clear the AAC message first. Capture also sets the empty reference.", AutoSize = true, Padding = new Padding(0, 7, 0, 0) });
+        setup.Controls.Add(capture);
         var controls = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(5) };
-        start = Button("Start / resume sharing", StartSharing);
+        start = Button("3. Start", StartSharing);
         controls.Controls.Add(start);
         controls.Controls.Add(Button("Pause (keep text)", () => Pause("Paused. The partner still sees the last shared text. Use Stop and clear to remove it.")));
         controls.Controls.Add(Button("Stop and clear", StopAndClear));
@@ -67,19 +67,30 @@ internal sealed class MainForm : Form
         var help = new Label
         {
             Dock = DockStyle.Top,
-            Height = 76,
+            Height = 50,
             Padding = new Padding(5),
-            Text = "1. The AAC window and its chat area are found automatically (green box); if wrong, pick the window and click Capture,\n" +
-                "or drag ONE rectangle around the whole chat area (symbols and all lines; symbols are ignored).  " +
-                "2. Clear the AAC message and calibrate EMPTY text once.  3. Confirm OCR is the only source and enable sharing. Settings are saved automatically. " +
-                "Do not resize/reflow the AAC layout. Closing this window leaves OCR in the tray."
+            Text = "Check that the green box covers the whole message bar, including symbols and every text line, then Start.\n" +
+                "AACpipe manages the active source. Settings are saved automatically. Use Advanced options below to correct the area."
         };
+        AddSetup(advanced, Button("Clear chat area", () => selector.ClearBands()));
+        AddSetup(advanced, Button("Recalibrate empty area", Calibrate));
+        AddSetup(advanced, new Label { Text = "Language:", AutoSize = true, Padding = new Padding(0, 7, 0, 0) });
+        AddSetup(advanced, language);
+        AddSetup(advanced, autoShare);
+        advanced.Controls.Add(new Label { Text = "Drag a replacement rectangle around the whole chat area, clear the AAC message, then Recalibrate empty area.", AutoSize = true });
+        advancedToggle.CheckedChanged += (_, _) =>
+        {
+            advanced.Visible = advancedToggle.Checked;
+            selector.Enabled = advancedToggle.Checked && !sharing && !busy;
+        };
+        selector.Enabled = false;
         Controls.Add(selector);
+        Controls.Add(advanced);
+        Controls.Add(advancedToggle);
         Controls.Add(preview);
         Controls.Add(status);
         Controls.Add(help);
         Controls.Add(controls);
-        Controls.Add(preferences);
         Controls.Add(setup);
         selector.BandsChanged += () =>
         {
@@ -92,19 +103,23 @@ internal sealed class MainForm : Form
                 catch (Exception error) { Report(error); }
             }
             TrySaveSettings();
+            UpdateControls();
         };
         autoShare.CheckedChanged += (_, _) => PreferencesChanged();
-        soleSource.CheckedChanged += (_, _) => PreferencesChanged();
         language.Validated += (_, _) => TrySaveSettings();
         timer.Tick += async (_, _) => await Tick();
-        windows.SelectionChangeCommitted += async (_, _) =>
+        windows.SelectionChangeCommitted += (_, _) =>
         {
-            try { await CaptureSelection(); }
-            catch (Exception error) { Report(error); }
+            target = null;
+            blankBands = null;
+            selector.SetImage(null);
+            selector.SetBands([]);
+            status.Text = "Clear the AAC message, then click 2. Capture window.";
+            UpdateControls();
         };
         Shown += async (_, _) =>
         {
-            if (RestoreSavedSetup())
+            if (await RestoreSavedSetup())
             {
                 if (background || sharing) Hide();
                 return;
@@ -120,8 +135,7 @@ internal sealed class MainForm : Form
                 status.Text = "No AAC application found. Start it, click Refresh windows, choose its window and click Capture.";
                 return;
             }
-            try { await CaptureSelection(); }
-            catch (Exception error) { Report(error); }
+            status.Text = "Window suggested. Clear its message bar, then click 2. Capture window.";
         };
         var menu = new ContextMenuStrip();
         menu.Items.Add("Show setup", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); });
@@ -150,9 +164,9 @@ internal sealed class MainForm : Form
             {
                 language.Text = profile.Language;
                 autoShare.Checked = profile.AutoShare;
-                soleSource.Checked = profile.SoleSource;
             }
             RefreshWindows();
+            UpdateControls();
         }
         catch (Exception error) { Report(error); }
     }
@@ -185,7 +199,7 @@ internal sealed class MainForm : Form
         else windows.SelectedIndex = -1;
     }
 
-    private bool RestoreSavedSetup()
+    private async Task<bool> RestoreSavedSetup()
     {
         if (profile is null) return false;
         var savedBlank = profile.RestoreBlank();
@@ -196,11 +210,12 @@ internal sealed class MainForm : Form
         target = windowSource.FindSaved(profile);
         captureMode = CaptureMode.Screen;
         status.Text = "Saved capture settings restored. Waiting for the AAC chat area to be visible.";
-        if (profile.AutoShare && profile.SoleSource)
+        if (profile.AutoShare)
         {
-            try { StartSharing(); }
+            try { await StartSharing(); }
             catch (Exception error) { Report(error); }
         }
+        UpdateControls();
         return true;
     }
 
@@ -209,7 +224,7 @@ internal sealed class MainForm : Form
         if (busy) throw new InvalidOperationException("Wait for the current capture to finish.");
         target = windows.SelectedItem as WindowTarget ?? throw new InvalidOperationException("Select the AAC window first.");
         blankBands = null;
-        selector.ClearBands();
+        selector.SetBands([]);
         var (frame, mode) = await CaptureForSetup(target);
         captureMode = mode;
         captureSize = frame.Size;
@@ -227,11 +242,21 @@ internal sealed class MainForm : Form
             selector.SetBands([area]);
             found = "Chat area found automatically (green box). If it is wrong, drag a new rectangle around the whole chat area. ";
         }
-        else found = "Drag one rectangle around the whole chat area, including symbols and all lines. ";
+        else found = "No chat area found. Use Advanced options to draw the whole chat area. ";
+        if (selector.Bands.Count > 0)
+        {
+            var reference = Recognizer.Calibrate(frame, selector.Bands);
+            if (OcrProfile.RememberBackground(reference, selector.Bands) is not null)
+                blankBands = reference;
+        }
         status.Text = $"Captured {target.Title}. " + found + (captureMode == CaptureMode.Screen
             ? "This application does not support background capture, so the visible screen is read: keep the chat area uncovered while sharing. "
-            : "") + "Then clear the AAC message and click Calibrate EMPTY text.";
+            : "") + (blankBands is not null
+                ? "Empty reference set. Click 3. Start."
+                : "Clear the message and capture again, or use Advanced options to select and recalibrate a patterned area.");
+        if (blankBands is null) advancedToggle.Checked = true;
         TrySaveSettings();
+        UpdateControls();
     }
 
     private async Task Calibrate()
@@ -248,8 +273,8 @@ internal sealed class MainForm : Form
         SaveSettings();
         status.Text = profile?.BackgroundColours is null
             ? "Calibrated. This patterned background needs calibration after restart; capture geometry is saved."
-            : "Calibrated and saved. Confirm OCR is the only source, then start sharing. Future sessions start automatically.";
-        if (autoShare.Checked && soleSource.Checked) StartSharing();
+            : "Empty reference saved. Click 3. Start.";
+        UpdateControls();
     }
 
     private async Task<(Bitmap Frame, CaptureMode Mode)> CaptureForSetup(WindowTarget selected, Size? size = null)
@@ -259,7 +284,7 @@ internal sealed class MainForm : Form
         var mode = captureMode;
         var regions = selector.Bands.ToArray();
         // While this window is still in front, Windows allows it to bring the AAC window forward.
-        WindowCapture.BringToFront(selected);
+        windowSource.BringToFront(selected);
         // A screen capture would otherwise photograph this window if it overlaps the AAC application.
         var wasVisible = Visible && WindowState != FormWindowState.Minimized;
         if (wasVisible)
@@ -268,8 +293,8 @@ internal sealed class MainForm : Form
             await Task.Delay(400);
         }
         var capture = Task.Run(() => size is { } known
-            ? WindowCapture.Capture(selected, mode, known, regions)
-            : WindowCapture.CaptureForSetup(selected));
+            ? windowSource.Capture(selected, mode, known, regions)
+            : windowSource.CaptureForSetup(selected));
         try { return await capture.WaitAsync(TimeSpan.FromSeconds(3)); }
         catch
         {
@@ -305,9 +330,6 @@ internal sealed class MainForm : Form
     private void PreferencesChanged()
     {
         TrySaveSettings();
-        if (sharing || busy || blankBands is null || !autoShare.Checked || !soleSource.Checked) return;
-        try { StartSharing(); }
-        catch (Exception error) { Report(error); }
     }
 
     private void SaveSettings()
@@ -320,21 +342,26 @@ internal sealed class MainForm : Form
         profile = new OcrProfile(process.ProcessName, captureSize.Width, captureSize.Height,
             selector.Bands.ToArray(), language.Text.Trim(), selected.Title,
             blankBands is null ? null : OcrProfile.RememberBackground(blankBands, selector.Bands),
-            autoShare.Checked, soleSource.Checked);
+            autoShare.Checked, false);
         profile.Save();
     }
 
-    private void StartSharing()
+    private async Task StartSharing()
     {
         if (sharing) return;
         if (busy) throw new InvalidOperationException("Wait for the current capture or bridge command to finish.");
-        if (blankBands is null) throw new InvalidOperationException("Capture, select the chat area and calibrate EMPTY text first.");
-        if (!soleSource.Checked)
+        if (blankBands is null) throw new InvalidOperationException("Clear the AAC message and click 2. Capture window first.");
+        var session = generation;
+        busy = true;
+        UpdateControls();
+        BridgeSnapshot source;
+        try { source = await CreateBridge().ProbeAsync(lifetime.Token); }
+        finally { busy = false; if (!IsDisposed) UpdateControls(); }
+        if (exiting || session != generation) return;
+        if (source.Source != "ocr")
         {
-            soleSource.Focus();
-            throw new InvalidOperationException("Tick \"OCR is the only composition source\" to confirm Grid is not also sending text to AACpipe, then start again.");
+            throw new InvalidOperationException("Enable OCR source in AACpipe first. An updated AACpipe and bridge are required to confirm the active source.");
         }
-        _ = CreateBridge();
         if (!Regex.IsMatch(language.Text, @"^[a-zA-Z0-9_]+(?:\+[a-zA-Z0-9_]+)*$"))
             throw new InvalidOperationException("Use a Tesseract language name, for example eng or eng+fra.");
         recognizer?.Dispose();
@@ -423,7 +450,7 @@ internal sealed class MainForm : Form
                 lastProbe = clock.Elapsed;
                 if (acknowledgedSnapshot is not null && snapshot != acknowledgedSnapshot)
                 {
-                    Pause("AACpipe's composition changed or restarted. Disable competing sources and resume to resynchronise. Nothing was overwritten.");
+                    Pause("AACpipe's composition changed or restarted. Click 3. Start to resynchronise. Nothing was overwritten.");
                     return;
                 }
             }
@@ -500,8 +527,8 @@ internal sealed class MainForm : Form
     private void UpdateControls()
     {
         foreach (var control in setupControls) control.Enabled = !sharing && !busy;
-        selector.Enabled = !sharing && !busy;
-        start.Enabled = !sharing && !busy;
+        selector.Enabled = advancedToggle.Checked && !sharing && !busy;
+        start.Enabled = !sharing && !busy && blankBands is not null;
     }
 
     private void Report(Exception error)

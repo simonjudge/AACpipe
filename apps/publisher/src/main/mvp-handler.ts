@@ -14,7 +14,10 @@ export interface MvpRequestHandler {
   pair(channelType: 'persistent' | 'ephemeral', label?: string): Promise<void>;
 }
 
-export function createMvpRequestHandler(core: PublisherCore): MvpRequestHandler {
+export function createMvpRequestHandler(
+  core: PublisherCore,
+  activeSource?: () => 'direct' | 'ocr',
+): MvpRequestHandler {
   const restoredRevision = core.registry
     .list()
     .reduce(
@@ -39,6 +42,7 @@ export function createMvpRequestHandler(core: PublisherCore): MvpRequestHandler 
       revision: snapshot.revision,
       channels: core.registry.list().length,
       subscribers: core.subscriberCount(),
+      ...(activeSource === undefined ? {} : { source: activeSource() }),
     };
   }
 
@@ -84,6 +88,13 @@ export function createMvpRequestHandler(core: PublisherCore): MvpRequestHandler 
   async function handle(request: IpcRequest): Promise<IpcResponse> {
     const command = contentCommand(request);
     if (command !== undefined) {
+      if (activeSource !== undefined && (request.source ?? 'direct') !== activeSource()) {
+        return failure(
+          request.id,
+          6,
+          `Content source is ${activeSource()}. Change OCR source in AACpipe to switch inputs.`,
+        );
+      }
       store.apply(command);
       await core.applyAll(command);
       return success(request.id);
