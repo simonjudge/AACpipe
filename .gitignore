@@ -10,3 +10,9 @@ target/
 !.env.example
 release/
 artifacts/
+
+# OCR build output and packaging
+/apps/ocr/**/bin/
+/apps/ocr/**/obj/
+/build/ocr-cache/
+/build/ocr-package/
