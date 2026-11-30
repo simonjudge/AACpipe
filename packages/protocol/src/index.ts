@@ -122,7 +122,7 @@ export const stateUpdateSchema = z.object({
   revision: revisionSchema,
   state: z.enum(['IDLE', 'COMPOSING', 'SPEAKING']),
   buffer: z.object({ text: z.string(), truncated: z.boolean().optional() }),
-  meta: z.record(z.unknown()).optional(),
+  meta: z.record(z.string(), z.unknown()).optional(),
 });
 export const clearBufferSchema = z.object({
   ...eventBase,

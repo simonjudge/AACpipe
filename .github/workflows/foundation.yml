@@ -3,6 +3,10 @@ name: Foundation
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   typescript:
@@ -30,3 +34,22 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  ocr:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm run ocr:build
+      - run: npm run ocr:test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aacpipe-windows-ocr
+          if-no-files-found: error
+          path: release/aacpipe-ocr/
