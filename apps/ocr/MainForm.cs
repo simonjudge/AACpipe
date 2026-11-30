@@ -7,7 +7,7 @@ internal sealed class MainForm : Form
 {
     private readonly ComboBox windows = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly TextBox language = new() { Text = "eng", Width = 80 };
-    private readonly TextBox bridgePath = new() { Width = 360 };
+    private readonly CheckBox autoShare = new() { Text = "Automatically share when the saved AAC chat area is visible", AutoSize = true, Checked = true };
     private readonly BandSelector selector = new() { Dock = DockStyle.Fill };
     private readonly TextBox preview = new() { Dock = DockStyle.Bottom, Height = 65, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
     private readonly Label status = new() { Dock = DockStyle.Bottom, Height = 76, Text = "Looking for the AAC window...", Padding = new Padding(5) };
@@ -32,9 +32,18 @@ internal sealed class MainForm : Form
     private TimeSpan retryAfter;
     private TimeSpan lastProbe;
     private BridgeSnapshot? acknowledgedSnapshot;
+    private readonly bool background;
+    private readonly string? bridgeExecutable;
+    private readonly string modelDirectory;
+    private readonly IOcrWindowSource windowSource;
 
-    internal MainForm()
+    internal MainForm(bool background = false, string? bridgeExecutable = null, string? modelDirectory = null,
+        IOcrWindowSource? windowSource = null)
     {
+        this.background = background;
+        this.bridgeExecutable = bridgeExecutable;
+        this.modelDirectory = modelDirectory ?? Path.Combine(AppContext.BaseDirectory, "tessdata");
+        this.windowSource = windowSource ?? new OcrWindowSource();
         Text = "AACpipe OCR - local chat-area text capture";
         Size = new Size(1080, 760);
         MinimumSize = new Size(850, 620);
@@ -46,12 +55,9 @@ internal sealed class MainForm : Form
         AddSetup(setup, new Label { Text = "Language:", AutoSize = true, Padding = new Padding(0, 7, 0, 0) });
         AddSetup(setup, language);
         AddSetup(setup, Button("Calibrate EMPTY text", Calibrate));
-        AddSetup(setup, Button("Save profile", SaveProfile));
-        var bridgeRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(5) };
-        AddSetup(bridgeRow, new Label { Text = "Bridge:", AutoSize = true, Padding = new Padding(0, 7, 0, 0) });
-        AddSetup(bridgeRow, bridgePath);
-        AddSetup(bridgeRow, Button("Browse...", BrowseBridge));
-        AddSetup(bridgeRow, soleSource);
+        var preferences = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(5) };
+        AddSetup(preferences, autoShare);
+        AddSetup(preferences, soleSource);
         var controls = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(5) };
         start = Button("Start / resume sharing", StartSharing);
         controls.Controls.Add(start);
@@ -61,11 +67,11 @@ internal sealed class MainForm : Form
         var help = new Label
         {
             Dock = DockStyle.Top,
-            Height = 58,
+            Height = 76,
             Padding = new Padding(5),
             Text = "1. The AAC window and its chat area are found automatically (green box); if wrong, pick the window and click Capture,\n" +
                 "or drag ONE rectangle around the whole chat area (symbols and all lines; symbols are ignored).  " +
-                "2. Clear the AAC message and calibrate EMPTY text.  3. Start AACpipe and enable sharing. " +
+                "2. Clear the AAC message and calibrate EMPTY text once.  3. Confirm OCR is the only source and enable sharing. Settings are saved automatically. " +
                 "Do not resize/reflow the AAC layout. Closing this window leaves OCR in the tray."
         };
         Controls.Add(selector);
@@ -73,9 +79,23 @@ internal sealed class MainForm : Form
         Controls.Add(status);
         Controls.Add(help);
         Controls.Add(controls);
-        Controls.Add(bridgeRow);
+        Controls.Add(preferences);
         Controls.Add(setup);
-        selector.BandsChanged += () => { blankBands = null; status.Text = $"{selector.Bands.Count} chat area(s) selected. Calibrate with an empty AAC message."; };
+        selector.BandsChanged += () =>
+        {
+            blankBands = null;
+            status.Text = $"{selector.Bands.Count} chat area(s) selected. Calibrate with an empty AAC message.";
+            if (selector.Bands.Count == 0 && profile is not null)
+            {
+                profile = profile with { BackgroundColours = null, AutoShare = false };
+                try { profile.Save(); }
+                catch (Exception error) { Report(error); }
+            }
+            TrySaveSettings();
+        };
+        autoShare.CheckedChanged += (_, _) => PreferencesChanged();
+        soleSource.CheckedChanged += (_, _) => PreferencesChanged();
+        language.Validated += (_, _) => TrySaveSettings();
         timer.Tick += async (_, _) => await Tick();
         windows.SelectionChangeCommitted += async (_, _) =>
         {
@@ -84,6 +104,17 @@ internal sealed class MainForm : Form
         };
         Shown += async (_, _) =>
         {
+            if (RestoreSavedSetup())
+            {
+                if (background || sharing) Hide();
+                return;
+            }
+            if (background)
+            {
+                Hide();
+                status.Text = "Open OCR setup from AACpipe to select and calibrate the AAC chat area.";
+                return;
+            }
             if (windows.SelectedItem is null)
             {
                 status.Text = "No AAC application found. Start it, click Refresh windows, choose its window and click Capture.";
@@ -112,17 +143,14 @@ internal sealed class MainForm : Form
             tray.Dispose();
             if (!busy) recognizer?.Dispose();
         };
-        bridgePath.Text = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "AACpipe", "aacpipe-bridge.exe");
-        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "aacpipe-bridge.exe")))
-            bridgePath.Text = Path.Combine(AppContext.BaseDirectory, "aacpipe-bridge.exe");
         try
         {
             profile = OcrProfile.Load();
             if (profile is not null)
             {
                 language.Text = profile.Language;
-                bridgePath.Text = profile.BridgePath;
+                autoShare.Checked = profile.AutoShare;
+                soleSource.Checked = profile.SoleSource;
             }
             RefreshWindows();
         }
@@ -150,17 +178,30 @@ internal sealed class MainForm : Form
 
     private void RefreshWindows()
     {
-        var list = WindowCapture.ListWindows();
+        var list = windowSource.ListWindows();
         windows.DataSource = list;
         var guess = ChatAreaFinder.GuessWindow(list, profile?.ProcessName);
         if (guess is not null) windows.SelectedItem = guess;
         else windows.SelectedIndex = -1;
     }
 
-    private void BrowseBridge()
+    private bool RestoreSavedSetup()
     {
-        using var dialog = new OpenFileDialog { Filter = "AACpipe bridge|aacpipe-bridge.exe", CheckFileExists = true };
-        if (dialog.ShowDialog(this) == DialogResult.OK) bridgePath.Text = dialog.FileName;
+        if (profile is null) return false;
+        var savedBlank = profile.RestoreBlank();
+        if (savedBlank is null) return false;
+        captureSize = new Size(profile.Width, profile.Height);
+        selector.SetBands(profile.Bands);
+        blankBands = savedBlank;
+        target = windowSource.FindSaved(profile);
+        captureMode = CaptureMode.Screen;
+        status.Text = "Saved capture settings restored. Waiting for the AAC chat area to be visible.";
+        if (profile.AutoShare && profile.SoleSource)
+        {
+            try { StartSharing(); }
+            catch (Exception error) { Report(error); }
+        }
+        return true;
     }
 
     private async Task CaptureSelection()
@@ -190,6 +231,7 @@ internal sealed class MainForm : Form
         status.Text = $"Captured {target.Title}. " + found + (captureMode == CaptureMode.Screen
             ? "This application does not support background capture, so the visible screen is read: keep the chat area uncovered while sharing. "
             : "") + "Then clear the AAC message and click Calibrate EMPTY text.";
+        TrySaveSettings();
     }
 
     private async Task Calibrate()
@@ -203,7 +245,11 @@ internal sealed class MainForm : Form
         using var reference = frame;
         captureMode = mode;
         blankBands = Recognizer.Calibrate(frame, selector.Bands);
-        status.Text = "Empty reference calibrated in memory. Start AACpipe, disable other content sources, then start sharing.";
+        SaveSettings();
+        status.Text = profile?.BackgroundColours is null
+            ? "Calibrated. This patterned background needs calibration after restart; capture geometry is saved."
+            : "Calibrated and saved. Confirm OCR is the only source, then start sharing. Future sessions start automatically.";
+        if (autoShare.Checked && soleSource.Checked) StartSharing();
     }
 
     private async Task<(Bitmap Frame, CaptureMode Mode)> CaptureForSetup(WindowTarget selected, Size? size = null)
@@ -249,33 +295,52 @@ internal sealed class MainForm : Form
         }
     }
 
-    private void SaveProfile()
+    private void TrySaveSettings()
+    {
+        if (busy || sharing || target is null || selector.Bands.Count == 0) return;
+        try { SaveSettings(); }
+        catch (Exception error) { Report(error); }
+    }
+
+    private void PreferencesChanged()
+    {
+        TrySaveSettings();
+        if (sharing || busy || blankBands is null || !autoShare.Checked || !soleSource.Checked) return;
+        try { StartSharing(); }
+        catch (Exception error) { Report(error); }
+    }
+
+    private void SaveSettings()
     {
         var selected = target ?? throw new InvalidOperationException("Capture the AAC window first.");
         if (selector.Bands.Count == 0) throw new InvalidOperationException("Select the chat area first.");
+        if (!Regex.IsMatch(language.Text, @"^[a-zA-Z0-9_]+(?:\+[a-zA-Z0-9_]+)*$"))
+            throw new InvalidOperationException("Use a Tesseract language name, for example eng or eng+fra.");
         using var process = Process.GetProcessById((int)selected.ProcessId);
         profile = new OcrProfile(process.ProcessName, captureSize.Width, captureSize.Height,
-            selector.Bands.ToArray(), language.Text.Trim(), Path.GetFullPath(bridgePath.Text));
+            selector.Bands.ToArray(), language.Text.Trim(), selected.Title,
+            blankBands is null ? null : OcrProfile.RememberBackground(blankBands, selector.Bands),
+            autoShare.Checked, soleSource.Checked);
         profile.Save();
-        status.Text = "Profile saved. Images and recognised text are not saved. Empty calibration is required after restart.";
     }
 
     private void StartSharing()
     {
         if (sharing) return;
         if (busy) throw new InvalidOperationException("Wait for the current capture or bridge command to finish.");
-        if (target is null || blankBands is null) throw new InvalidOperationException("Capture, select the chat area and calibrate EMPTY text first.");
+        if (blankBands is null) throw new InvalidOperationException("Capture, select the chat area and calibrate EMPTY text first.");
         if (!soleSource.Checked)
         {
             soleSource.Focus();
-            throw new InvalidOperationException("Tick \"OCR is the only composition source\" (below the bridge path) to confirm Grid is not also sending text to AACpipe, then start again.");
+            throw new InvalidOperationException("Tick \"OCR is the only composition source\" to confirm Grid is not also sending text to AACpipe, then start again.");
         }
-        if (!File.Exists(bridgePath.Text)) throw new FileNotFoundException("Choose the updated aacpipe-bridge.exe first.");
+        _ = CreateBridge();
         if (!Regex.IsMatch(language.Text, @"^[a-zA-Z0-9_]+(?:\+[a-zA-Z0-9_]+)*$"))
             throw new InvalidOperationException("Use a Tesseract language name, for example eng or eng+fra.");
         recognizer?.Dispose();
         recognizer = null;
-        recognizer = new Recognizer(Path.Combine(AppContext.BaseDirectory, "tessdata"), language.Text);
+        recognizer = new Recognizer(modelDirectory, language.Text);
+        if (target is not null) SaveSettings();
         tracker.Resynchronize();
         selector.SetImage(null);
         preview.Text = "";
@@ -311,7 +376,7 @@ internal sealed class MainForm : Form
         UpdateControls();
         try
         {
-            await new BridgeClient(bridgePath.Text).SendAsync("", lifetime.Token);
+            await CreateBridge().SendAsync("", lifetime.Token);
             tracker.Resynchronize();
             preview.Text = "";
             status.Text = "Stopped. The partner display was cleared.";
@@ -325,19 +390,25 @@ internal sealed class MainForm : Form
         busy = true;
         UpdateControls();
         var session = generation;
-        var selected = target!;
+        var selected = target;
+        var savedProfile = profile;
         var reader = recognizer!;
         var bands = selector.Bands.ToArray();
         var blanks = blankBands!;
         var mode = captureMode;
         var work = Task.Run(() =>
         {
-            var (frame, used) = WindowCapture.Capture(selected, mode, captureSize, bands);
-            using (frame) return (Text: reader.Read(frame, bands, blanks), Mode: used);
+            if (selected is null || !windowSource.IsAvailable(selected))
+                selected = savedProfile is null ? null : windowSource.FindSaved(savedProfile);
+            if (selected is null) throw new InvalidOperationException("Waiting for the saved AAC window. No text is being sent.");
+            windowSource.RequireVisible(selected, captureSize, bands);
+            var (frame, used) = windowSource.Capture(selected, mode, captureSize, bands);
+            using (frame) return (Text: reader.Read(frame, bands, blanks), Mode: used, Selected: selected);
         });
         try
         {
-            var (text, used) = await work.WaitAsync(TimeSpan.FromSeconds(3), lifetime.Token);
+            var (text, used, source) = await work.WaitAsync(TimeSpan.FromSeconds(3), lifetime.Token);
+            target = source;
             if (used != captureMode)
             {
                 // The app stopped providing window captures; screen capture needs this window out of the way.
@@ -347,7 +418,7 @@ internal sealed class MainForm : Form
             if (!sharing || session != generation) return;
             if (lastProbe == TimeSpan.MinValue || clock.Elapsed - lastProbe >= TimeSpan.FromSeconds(2))
             {
-                var snapshot = await new BridgeClient(bridgePath.Text).ProbeAsync(lifetime.Token);
+                var snapshot = await CreateBridge().ProbeAsync(lifetime.Token);
                 if (!sharing || session != generation) return;
                 lastProbe = clock.Elapsed;
                 if (acknowledgedSnapshot is not null && snapshot != acknowledgedSnapshot)
@@ -361,7 +432,9 @@ internal sealed class MainForm : Form
             if (update is null) return;
             try
             {
-                acknowledgedSnapshot = await new BridgeClient(bridgePath.Text).SendAsync(update, lifetime.Token);
+                // Bridge probing may take time; do not send a frame after its source has become covered.
+                windowSource.RequireVisible(source, captureSize, bands);
+                acknowledgedSnapshot = await CreateBridge().SendAsync(update, lifetime.Token);
             }
             catch
             {
@@ -376,7 +449,7 @@ internal sealed class MainForm : Form
         {
             tracker.Invalidate();
             retryAfter = clock.Elapsed + TimeSpan.FromSeconds(2);
-            if (error is IOException or TimeoutException)
+            if (!autoShare.Checked && (error is IOException or TimeoutException))
                 Pause("Sharing paused: " + error.Message + " Last shared text remains visible. Resume to resynchronise.");
             else
             {
@@ -404,6 +477,22 @@ internal sealed class MainForm : Form
         if (choice == DialogResult.Cancel) return;
         if (choice == DialogResult.Yes) await StopAndClear();
         Pause("Stopped.");
+        exiting = true;
+        Close();
+    }
+
+    internal void ShowSetup()
+    {
+        Show();
+        WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    private BridgeClient CreateBridge() => new(bridgeExecutable ?? BridgeClient.FindExecutable());
+
+    internal void Shutdown()
+    {
+        Pause("Stopped by AACpipe.");
         exiting = true;
         Close();
     }

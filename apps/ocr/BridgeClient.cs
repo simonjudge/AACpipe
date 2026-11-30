@@ -6,6 +6,19 @@ namespace AACpipe.Ocr;
 
 internal sealed class BridgeClient(string executable)
 {
+    internal static string FindExecutable()
+    {
+        var candidates = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "aacpipe-bridge.exe"),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "aacpipe-bridge.exe")),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Programs", "AACpipe", "aacpipe-bridge.exe"),
+        };
+        return candidates.FirstOrDefault(File.Exists)
+            ?? throw new FileNotFoundException("AACpipe's bridge is missing. Reinstall AACpipe or rebuild the OCR companion.");
+    }
+
     internal Task<BridgeSnapshot> SendAsync(string text, CancellationToken cancellationToken) =>
         ExecuteAsync(text, cancellationToken);
 

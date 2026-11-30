@@ -54,6 +54,17 @@ describe('Publisher configuration', () => {
     expect(() => parsePublisherConfig({ logging: { retentionDays: 0 } })).toThrow();
   });
 
+  it('accepts IPv4 and IPv6 bind addresses but rejects malformed addresses', () => {
+    for (const address of ['127.0.0.1', '::1', '2001:db8::1']) {
+      expect(parsePublisherConfig({ network: { bindAddress: address } }).network.bindAddress).toBe(
+        address,
+      );
+    }
+    for (const address of ['256.1.1.1', '2001:db8:::1']) {
+      expect(() => parsePublisherConfig({ network: { bindAddress: address } })).toThrow();
+    }
+  });
+
   it('rejects inconsistent timing relationships', () => {
     expect(() =>
       parsePublisherConfig({

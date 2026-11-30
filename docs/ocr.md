@@ -1,4 +1,4 @@
-# Standalone OCR companion (experimental)
+# Optional OCR source (experimental)
 
 The optional Windows x64 OCR companion runs as **aacpipe-ocr.exe**, independently
 of the Publisher/Electron process. It captures a selected AAC application window,
@@ -10,6 +10,16 @@ the clipboard, sends speech events, or changes the AAC application.
 This is an experimental fixed-layout integration, not a replacement for a direct
 AAC integration or the user's normal communication route. OCR can make confident
 mistakes. Test with invented messages before sharing real communication.
+
+## Enable in AACpipe
+
+Open **OCR source > Configure OCR...** in AACpipe's menu or tray menu. This
+enables the optional OCR source and opens its setup window. The Windows installer
+includes the separate OCR process, recognition model and bridge; there is no
+bridge path to configure. Quit any older standalone OCR copy before enabling
+the installed version. **Enable OCR source** remembers the opt-in across
+AACpipe restarts. Untick it to stop OCR without clearing the last shared text.
+Quitting AACpipe also stops its enabled OCR source.
 
 ## Build and run
 
@@ -30,10 +40,15 @@ npm run ocr:build
 
 Distribute the **entire** `release\aacpipe-ocr` directory, including `x64`,
 `tessdata`, .NET runtime files, notices and the updated bridge, not just the exe.
-This is a separate unsigned portable development build; it does not change the
-existing AACpipe installer. Run the usual installed AACpipe Publisher separately.
+This command also produces a standalone portable development build.
+`npm run package` includes the same companion under the installed app's `ocr`
+directory. For the portable build, run the usual AACpipe Publisher separately.
 The included bridge deliberately **does not auto-start or restart** AACpipe.
 Quitting the Publisher must not cause OCR to launch it again.
+
+GitHub Actions also builds this directory as the `aacpipe-windows-ocr` artifact.
+See [GitHub Actions builds](development.md#github-actions-builds) for how to
+trigger and download it.
 
 The English model is bundled. For other languages, supply compatible
 `tessdata_fast` language files under the companion's `tessdata` directory and
@@ -45,8 +60,8 @@ installation step; the running companion never downloads models.
 1. Start AACpipe and pair the partner normally.
 2. Disable Grid/direct **content-producing** bridge actions. Pairing, status and
    management commands can remain. OCR must be the only composition writer.
-3. Open the AAC app in its intended fixed-size layout, then start the OCR
-   companion. It picks the AAC window automatically (the application in the
+3. Open the AAC app in its intended fixed-size layout, then choose
+   **OCR source > Configure OCR...**. On first setup it picks the AAC window automatically (the application in the
    saved profile, otherwise a known AAC application such as Grid 3, Mind Express,
    TD Snap or Communicator), brings it to the front and captures it. If the
    wrong window is chosen, pick another from the list (it is captured straight
@@ -60,15 +75,20 @@ installation step; the running companion never downloads models.
    drag replaces the current box. Use **Clear chat area** to start again.
 5. Clear the AAC message. Click **Calibrate EMPTY text** and confirm that the
    selected area contains no text, symbols or placeholder. The empty reference
-   is kept only in memory. A thin blinking text cursor is tolerated. Dynamic
-   backgrounds may prevent automatic clearing.
-6. Choose the updated bridge executable if needed. Tick **"Grid/direct content
+   image is kept only in memory. For a solid background, its colour is saved so
+   calibration survives a restart. Patterned backgrounds require calibration
+   after each restart. A thin blinking text cursor is tolerated.
+6. Tick **"Grid/direct content
    updates are disabled; OCR is the only composition source."** (sharing will
-   not start until it is ticked, so Grid and OCR never both send text), then
-   click **Start / resume sharing**.
+   not start until it is ticked). With **Automatically share when the saved AAC
+   chat area is visible** enabled, sharing now starts automatically; otherwise
+   click **Start / resume sharing**. Settings are saved automatically.
 7. Compose and correct some invented messages. The read-only preview shows the
    latest readable text; status distinguishes recognition from bridge delivery.
-   Save the profile if desired.
+   On subsequent AACpipe starts, the saved source is restored without bringing
+   its window to the front. OCR waits while it is closed, minimised or covered,
+   and resumes when the selected chat area is visible. A visible background
+   window is sufficient; it does not need keyboard focus.
 
 ### How symbols are ignored
 
@@ -119,13 +139,16 @@ and font size.
   every two seconds checks the bridge and detects unexpected composition
   state/revision changes. This is a safeguard, **not an atomic source lock**:
   do not enable concurrent Grid and OCR updates.
-- A bridge failure or unexpected Publisher state change pauses sharing.
-  Resume re-observes and republishes fresh stable text, never an old edit queue.
+- Automatic mode retries temporary capture/bridge failures. An unexpected
+  Publisher composition change pauses sharing until you resume explicitly,
+  to avoid overwriting another source. Resume observes fresh stable text,
+  never an old edit queue.
 - Hidden/minimised/closed windows, resizing, unreadable text and invalid crops
   do not produce clear commands. **The last shared message remains visible**.
   Restore/recalibrate the source as needed, or explicitly clear it.
 - **Pause (keep text)** stops future observations. An already submitted bridge
-  request may finish; pause cannot retract a request already accepted.
+  request may finish; pause cannot retract a request already accepted. A manual
+  pause stays paused for this session; it is not undone by uncovering the source.
 - **Stop and clear** pauses and explicitly clears the partner display. It needs
   a running Publisher. If an operation is still finishing, the UI reports this;
   clear after it finishes.
@@ -147,6 +170,8 @@ to screen capture automatically instead of failing:
 
 - The OCR window hides itself briefly while capturing during setup, and
   minimises when sharing starts. Grid is brought to the front for setup.
+  If Windows refuses that foreground request, bring Grid forward yourself and
+  retry Capture; the companion does not force Windows input queues together.
 - The chosen chat area must stay **visible and uncovered** while sharing. Before
   and after every frame, a grid of points across the selected area is checked to
   belong to the AAC window (or its own popups). If another window, including the
@@ -163,10 +188,14 @@ to window size are rejected, but same-size internal layout changes cannot be
 detected reliably. Recalibrate after any such change. OCR reads only rendered
 content: it cannot reconstruct clipped, scrolled-off or hidden earlier words.
 
-Profiles remember application process name, window size, chat areas, language and
-bridge path. On restart, explicitly select/capture the window and recalibrate;
-the companion never silently attaches to another application. Profiles matching
-the selected process name and dimensions can restore the chat-area geometry.
+Profiles remember the application process name, window title, window size, chat
+areas, language, single-source confirmation and automatic-sharing preference.
+OCR reconnects to that source after either application restarts. When several
+windows belong to that process, the saved title must identify one uniquely.
+Known AAC apps such as Grid may change their title with their page, so a sole
+window in that same process is also accepted. Unrelated applications are never
+guessed during automatic restoration. Resizing requires capture/recalibration.
+Legacy profiles retain their area but need calibration and explicit opt-in once.
 
 ## Privacy
 
@@ -179,8 +208,12 @@ limitations still apply. The live setup/preview can expose message content to
 someone looking at the AAC device.
 
 Configuration is stored in `%LOCALAPPDATA%\AACpipe.Ocr\profile.json`, separately
-from Publisher pairing data. No screenshots, empty references or message history
-are saved there. Text travels to the bridge through redirected UTF-8 stdin,
+from Publisher pairing data. It includes the source window title and empty-bar
+background colours, not screenshots, calibration images or recognised message
+history. AACpipe's user-data directory stores the OCR enabled flag in
+`ocr-source.json`. For isolated development/test runs, `AACPIPE_DATA_DIR` places
+capture settings in `ocr\profile.json` under that directory.
+Text travels to the bridge through redirected UTF-8 stdin,
 not process command-line arguments. AACpipe's existing
 [local-network trust limitations](privacy.md) still apply.
 
@@ -204,14 +237,26 @@ because the CLI intentionally refuses empty `--sentence` input.
 ```powershell
 npm run ocr:build
 npm run ocr:test
+npm run test:package -- --ocr-only
 ```
+
+Desktop capture tests require an unobstructed interactive Windows desktop.
+`npm run ocr:test -- --no-desktop` runs recognition, profile, bridge and automatic
+sharing tests against an isolated synthetic window source. It exercises the real
+recognizer, timer, saved-profile restoration and subprocess bridge delivery
+without reading any desktop pixels. Native desktop checks are explicitly reported
+as skipped.
 
 The executable test harness checks stabilisation and exact blank timing,
 deduplication, UTF-8 limits, text-line/word layout and symbol erasing, actual native-engine
 recognition of a Grid-like two-line chat bar with original geometric symbols
 above each label (including a lone "I"), symbol-only refusal, cursor tolerance,
 blank/failure distinction, real Windows window and screen capture with an
-occlusion check, and subprocess stdin/status/failure/cancellation.
+occlusion check, and subprocess stdin/status/failure/cancellation. It also checks
+profile migration and automatic sharing using a synthetic AAC source and fake
+bridge: restoring settings, withholding updates while covered, resuming after
+uncovering, restarting OCR, reconnecting after the source identity changes,
+stable empty-message delivery and respecting a saved automatic-sharing opt-out.
 It uses a fake bridge child for isolated transport tests, not the user's live
 Publisher or real messages. Rust tests cover CLI validation and stdin bounds.
 

@@ -1,10 +1,11 @@
 param(
-    [switch]$SkipBridge
+    [switch]$SkipBridge,
+    [string]$OutputDirectory = 'release\aacpipe-ocr'
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$output = Join-Path $root 'release\aacpipe-ocr'
+$output = Join-Path $root $OutputDirectory
 $cache = Join-Path $root 'build\ocr-cache'
 $model = Join-Path $cache 'eng.traineddata'
 $modelHash = '7D4322BD2A7749724879683FC3912CB542F19906C83BCC1A52132556427170B2'

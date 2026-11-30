@@ -3,6 +3,10 @@ name: Foundation
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   typescript:
@@ -44,3 +48,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm run ocr:build
       - run: npm run ocr:test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aacpipe-windows-ocr
+          if-no-files-found: error
+          path: release/aacpipe-ocr/

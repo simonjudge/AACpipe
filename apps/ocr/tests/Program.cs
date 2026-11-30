@@ -24,9 +24,19 @@ internal static class Program
             var modelPath = args.Length > 0 ? Path.GetFullPath(args[0]) : throw new ArgumentException("Pass the tessdata directory.");
             TestLayout();
             TestChatAreaFinder();
+            TestProfile();
             TestRecognition(modelPath);
-            TestWindowCapture();
-            Console.WriteLine($"PASS: {passed} assertions (tracking, bridge, text layout, window/chat-area guessing, actual OCR with symbols, capture).");
+            Console.WriteLine("  checking isolated automatic sharing");
+            TestAutomaticSharing(modelPath);
+            if (!args.Contains("--no-desktop"))
+            {
+                Console.WriteLine("  checking window capture");
+                TestWindowCapture();
+                Console.WriteLine("  checking companion commands");
+                TestCompanionCommands();
+            }
+            else Console.WriteLine("SKIP: desktop capture/lifecycle tests (--no-desktop).");
+            Console.WriteLine($"PASS: {passed} assertions.");
             return 0;
         }
         catch (Exception error)
@@ -123,12 +133,15 @@ internal static class Program
         var clear = args.Contains("--clear");
         if (!clear && !status && !args.Contains("--text-stdin")) return 2;
         if (args.Contains("--speak") || args.Contains("--text")) return 2;
+        var log = Environment.GetEnvironmentVariable("AACPIPE_TEST_BRIDGE_LOG");
+        if (log is not null)
+            File.AppendAllText(log, JsonSerializer.Serialize(new { status, clear, text }) + "\n");
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             v = 1,
             ok = true,
-            state = clear || status ? "IDLE" : "COMPOSING",
-            revision = status ? "42" : Encoding.UTF8.GetByteCount(text).ToString()
+            state = clear || (status && log is null) ? "IDLE" : "COMPOSING",
+            revision = status || log is not null ? "42" : Encoding.UTF8.GetByteCount(text).ToString()
         }));
         return 0;
     }
@@ -341,6 +354,7 @@ internal static class Program
         form.Controls.Add(new Label { Text = "Hello partner", AutoSize = true, Location = new Point(20, 80), Font = new Font("Arial", 24) });
         form.Show();
         form.Activate();
+        form.BringToFront();
         for (var i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(10); }
         var target = new WindowTarget(form.Handle, (uint)Environment.ProcessId, form.Text);
         var area = new[] { new Rectangle(10, 60, 480, 80) };
@@ -367,16 +381,249 @@ internal static class Program
             for (var i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(10); }
             Throws<InvalidOperationException>(() => Pump(() => WindowCapture.Capture(target, CaptureMode.Screen, form.ClientSize, area)),
                 "a covered chat area is refused in screen mode");
+            Throws<InvalidOperationException>(() => WindowCapture.RequireVisible(target, form.ClientSize, area),
+                "automatic sharing waits even if background window capture is supported");
             Check(Pump(() => WindowCapture.Capture(target, CaptureMode.Screen, form.ClientSize, [new Rectangle(10, 150, 480, 40)])).Frame is { } uncovered && uncovered.Size == form.ClientSize,
                 "uncovered regions are still captured");
         }
+        WindowCapture.RequireVisible(target, form.ClientSize, area);
+        Check(true, "automatic sharing resumes after the chat area is uncovered");
         using var plain = new Bitmap(4, 4);
         using (var graphics = Graphics.FromImage(plain)) graphics.Clear(Color.Black);
         Check(WindowCapture.IsUniform(plain), "uniform failed captures are detected");
         Throws<InvalidOperationException>(() => WindowCapture.Capture(target, CaptureMode.Window, new Size(1, 1), area), "layout changes rejected");
         form.Hide();
+        Throws<InvalidOperationException>(() => WindowCapture.RequireVisible(target, form.ClientSize, area), "automatic sharing waits for a hidden window");
         Throws<InvalidOperationException>(() => WindowCapture.Capture(target, CaptureMode.Screen, form.ClientSize, area), "unavailable window is not blank");
         Throws<InvalidOperationException>(() => WindowCapture.Capture(target with { ProcessId = uint.MaxValue }, CaptureMode.Window, form.ClientSize, area),
             "never attach to reused window from another process");
+    }
+
+    private static void TestProfile()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "aacpipe-ocr-profile-" + Guid.NewGuid());
+        var file = Path.Combine(directory, "profile.json");
+        Rectangle[] bands = [new(10, 10, 200, 80)];
+        var blank = OcrProfile.SolidBlank(bands[0].Size, Color.White);
+        var colours = OcrProfile.RememberBackground([blank], bands);
+        Check(colours is { Length: 1 }, "a solid empty reference is remembered as a colour, not an image");
+        var profile = new OcrProfile("Grid 3", 800, 600, bands, "eng", "Grid 3 - Voco Chat", colours, true, true);
+        try
+        {
+            profile.Save(file);
+            var restored = OcrProfile.Load(file)!;
+            Check(restored.AutoShare && restored.SoleSource && restored.WindowTitle == profile.WindowTitle &&
+                restored.Bands.SequenceEqual(bands), "capture identity, area and opt-in flags survive restart");
+            Check(restored.RestoreBlank()![0].SequenceEqual(blank), "the saved colour restores the empty reference");
+            var patterned = blank.ToArray();
+            Array.Fill(patterned, (byte)0, 0, patterned.Length / 4);
+            Check(OcrProfile.RememberBackground([patterned], bands) is null, "patterned references require recalibration, never a saved screenshot");
+            (profile with { BackgroundColours = [] }).Save(file);
+            Throws<InvalidDataException>(() => OcrProfile.Load(file), "invalid saved calibration is refused");
+            File.WriteAllText(file, JsonSerializer.Serialize(new
+            {
+                profile.ProcessName, profile.Width, profile.Height, profile.Bands, profile.Language, BridgePath = "old-bridge.exe"
+            }));
+            var legacy = OcrProfile.Load(file)!;
+            Check(!legacy.AutoShare && legacy.RestoreBlank() is null, "legacy profiles migrate without silently enabling OCR");
+            using var process = Process.GetCurrentProcess();
+            var first = new WindowTarget(1, (uint)process.Id, "first");
+            var second = first with { Handle = 2, Title = "second" };
+            var saved = profile with { ProcessName = process.ProcessName, WindowTitle = "second" };
+            Check(saved.FindWindow([first, second]) == second, "saved window title wins when a process has multiple windows");
+            Check((saved with { WindowTitle = "unknown" }).FindWindow([first, second]) is null, "ambiguous windows are not guessed on reconnect");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private static void WaitFor(Func<bool> ready, string message, int milliseconds = 10000)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!ready() && watch.ElapsedMilliseconds < milliseconds)
+        {
+            Application.DoEvents();
+            Thread.Sleep(20);
+        }
+        Check(ready(), message);
+    }
+
+    private static void PumpFor(int milliseconds)
+    {
+        var watch = Stopwatch.StartNew();
+        while (watch.ElapsedMilliseconds < milliseconds) { Application.DoEvents(); Thread.Sleep(20); }
+    }
+
+    private static void TestAutomaticSharing(string modelPath)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "aacpipe-ocr-auto-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        var priorDirectory = Environment.GetEnvironmentVariable("AACPIPE_DATA_DIR");
+        var priorLog = Environment.GetEnvironmentVariable("AACPIPE_TEST_BRIDGE_LOG");
+        var log = Path.Combine(directory, "bridge.jsonl");
+        var executable = Environment.ProcessPath!;
+        using var source = new SyntheticWindowSource();
+        MainForm? ocr = null;
+        try
+        {
+            Environment.SetEnvironmentVariable("AACPIPE_DATA_DIR", directory);
+            Environment.SetEnvironmentVariable("AACPIPE_TEST_BRIDGE_LOG", log);
+            using var owner = Process.GetCurrentProcess();
+            Rectangle[] bands = [new(10, 5, 980, 285)];
+            new OcrProfile(owner.ProcessName, 1000, 300, bands, "eng", source.Window.Title,
+                [Color.White.ToArgb()], true, true).Save();
+            string Log()
+            {
+                if (!File.Exists(log)) return "";
+                using var input = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var reader = new StreamReader(input);
+                return reader.ReadToEnd();
+            }
+            ocr = new MainForm(true, executable, modelPath, source);
+            ocr.Show();
+            WaitFor(() => Log().Contains("\"text\":\"Hello partner\""), "saved setup starts sharing automatically without selecting, calibrating or pressing Start");
+
+            Check(source.FramesCaptured >= 2, "automatic sharing captures and recognises stable synthetic frames before delivery");
+            source.SetVisible(false);
+            PumpFor(700);
+            var before = Log();
+            var beforeFrames = source.FramesCaptured;
+            source.SetText([["Hello", "partner", "I", "want"], ["a", "drink", "please"]]);
+            PumpFor(2600);
+            Check(Log() == before && source.FramesCaptured == beforeFrames,
+                "occlusion prevents capture and every bridge command, including clear");
+            source.SetVisible(true);
+            const string sentence = "\"text\":\"Hello partner I want a drink please\"";
+            WaitFor(() => Log().Contains(sentence), "sharing resumes with fresh multi-line text when the chat area becomes visible again");
+            ocr.Shutdown();
+            ocr.Dispose();
+            ocr = new MainForm(true, executable, modelPath, source);
+            var beforeOcrRestart = Log().Length;
+            ocr.Show();
+            WaitFor(() => Log()[beforeOcrRestart..].Contains(sentence), "restarting OCR restores and resumes the saved source without setup");
+            source.CloseWindow();
+            PumpFor(700);
+            var beforeRestart = Log();
+            PumpFor(2300);
+            Check(Log() == beforeRestart, "a closed source sends no clear or stale content");
+            source.SetText([["Hello", "partner"]]);
+            var beforeSourceRestart = Log().Length;
+            source.ReopenWindow();
+            WaitFor(() => Log()[beforeSourceRestart..].Contains("\"text\":\"Hello partner\""),
+                "the remembered AAC window is reattached after its identity changes on restart");
+            source.SetText([]);
+            WaitFor(() => Log().Contains("\"clear\":true"), "a stable empty synthetic chat area sends clear after automatic resumption");
+            ocr.Shutdown();
+            ocr.Dispose();
+            (OcrProfile.Load()! with { AutoShare = false }).Save();
+            var beforeOptOut = Log();
+            var beforeOptOutFrames = source.FramesCaptured;
+            ocr = new MainForm(true, executable, modelPath, source);
+            ocr.Show();
+            PumpFor(1200);
+            Check(Log() == beforeOptOut && source.FramesCaptured == beforeOptOutFrames,
+                "saved automatic-sharing opt-out prevents capture and delivery after restart");
+        }
+        catch
+        {
+            Console.Error.WriteLine("Automatic sharing fixture status: " +
+                string.Join(" / ", ocr?.Controls.OfType<Label>().Select(label => label.Text) ?? []));
+            throw;
+        }
+        finally
+        {
+            ocr?.Shutdown();
+            ocr?.Dispose();
+            Environment.SetEnvironmentVariable("AACPIPE_DATA_DIR", priorDirectory);
+            Environment.SetEnvironmentVariable("AACPIPE_TEST_BRIDGE_LOG", priorLog);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private sealed class SyntheticWindowSource : IOcrWindowSource, IDisposable
+    {
+        private readonly object sync = new();
+        private Bitmap frame = ChatBar(new Size(1000, 300), [["Hello", "partner"]]);
+        private bool visible = true;
+        private bool available = true;
+        private int framesCaptured;
+        private WindowTarget window = new(1, (uint)Environment.ProcessId, "Synthetic AAC message bar");
+        internal WindowTarget Window { get { lock (sync) return window; } }
+        internal int FramesCaptured { get { lock (sync) return framesCaptured; } }
+
+        public List<WindowTarget> ListWindows() { lock (sync) return available ? [window] : []; }
+        public WindowTarget? FindSaved(OcrProfile profile)
+        {
+            lock (sync) return available && profile.WindowTitle == window.Title ? window : null;
+        }
+        public bool IsAvailable(WindowTarget target) { lock (sync) return available && target == window; }
+        public void RequireVisible(WindowTarget target, Size expectedSize, IReadOnlyList<Rectangle> regions)
+        {
+            lock (sync)
+            {
+                if (!IsAvailable(target)) throw new InvalidOperationException("Synthetic source is closed.");
+                if (!visible) throw new InvalidOperationException("Synthetic chat area is covered.");
+                if (frame.Size != expectedSize || regions.Any(region => !new Rectangle(Point.Empty, frame.Size).Contains(region)))
+                    throw new InvalidOperationException("Synthetic source size changed.");
+            }
+        }
+        public (Bitmap Frame, CaptureMode Mode) Capture(WindowTarget target, CaptureMode mode, Size expectedSize, IReadOnlyList<Rectangle> regions)
+        {
+            lock (sync)
+            {
+                RequireVisible(target, expectedSize, regions);
+                framesCaptured++;
+                return ((Bitmap)frame.Clone(), CaptureMode.Screen);
+            }
+        }
+        internal void SetVisible(bool value) { lock (sync) visible = value; }
+        internal void CloseWindow() { lock (sync) available = false; }
+        internal void ReopenWindow()
+        {
+            lock (sync)
+            {
+                window = window with { Handle = window.Handle + 1 };
+                available = true;
+            }
+        }
+        internal void SetText(IReadOnlyList<string[]> text)
+        {
+            lock (sync)
+            {
+                frame.Dispose();
+                frame = ChatBar(new Size(1000, 300), text);
+            }
+        }
+        public void Dispose() { lock (sync) frame.Dispose(); }
+    }
+
+    private static void TestCompanionCommands()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "aacpipe-ocr-commands-" + Guid.NewGuid());
+        var executable = Path.Combine(AppContext.BaseDirectory, "aacpipe-ocr.exe");
+        ProcessStartInfo Command(params string[] args)
+        {
+            var start = new ProcessStartInfo(executable) { UseShellExecute = false };
+            start.Environment["AACPIPE_DATA_DIR"] = directory;
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            return start;
+        }
+        using var companion = Process.Start(Command("--background"))!;
+        try
+        {
+            PumpFor(1200);
+            using (var show = Process.Start(Command())!)
+            {
+                Check(show.WaitForExit(5000) && show.ExitCode == 0, "opening setup a second time signals the existing process instead of duplicating it");
+            }
+            WaitFor(() => { companion.Refresh(); return companion.MainWindowHandle != 0; },
+                "AACpipe can show the hidden companion's setup window");
+            using var quit = Process.Start(Command("--quit"))!;
+            Check(quit.WaitForExit(5000) && companion.WaitForExit(5000), "AACpipe can stop its companion without a confirmation dialog");
+        }
+        finally
+        {
+            if (!companion.HasExited) { companion.Kill(entireProcessTree: true); companion.WaitForExit(); }
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
     }
 }

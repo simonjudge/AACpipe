@@ -22,6 +22,9 @@ npm run package
 npm run test:package
 ```
 
+The package command builds an unsigned preview even if code-signing certificate
+environment variables are set.
+
 Quit any running AACpipe first; the smoke test refuses to take over a real
 session. It uses isolated temporary pairing data and an ephemeral loopback port,
 and removes that data afterward. `npm run test:package -- --screenshots` also
@@ -29,8 +32,11 @@ refreshes the README's receiver image using invented text only.
 
 Outputs: `release\AACpipe Setup 0.1.0-preview.1.exe`,
 `release\SHA256SUMS.txt` and `dist\THIRD-PARTY-NOTICES.txt`.
-The manually dispatched Windows preview workflow repeats package/smoke checks
-and uploads **Actions artifacts only**. It does not produce a public release.
+The Windows preview workflow runs on pushes, relevant pull requests and manual
+dispatch. It repeats package/smoke checks and uploads **Actions artifacts only**.
+Foundation builds and uploads the separate OCR companion. Neither workflow
+produces a public release. See [GitHub Actions builds](development.md#github-actions-builds)
+for manual triggering and downloads.
 These are reproducible steps, not a claim of byte-identical NSIS builds.
 
 ## Must decide/check before publishing
@@ -68,6 +74,9 @@ but cannot change an already-installed old uninstaller. Set that expectation.
 
 ## Broader supported release gate
 
-Authenticated HTTPS/WSS or another authenticated receiver bootstrap is required
-before claiming protection against active network attackers. That is not
-implemented by `.local` discovery or encrypted message payloads.
+The maintainer chose the existing private-network proof of concept as v1; HTTPS
+is not required for that limited scope, which must retain clear disclaimers and
+complete the relevant checks above. Authenticated HTTPS/WSS or another
+authenticated receiver bootstrap is required before claiming protection against
+active network attackers. That is not implemented by `.local` discovery or
+encrypted message payloads. Future possibilities are in the [roadmap](roadmap.md).

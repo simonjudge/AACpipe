@@ -5,7 +5,7 @@ and preview packaging. This is not a penetration-test certification.
 
 | Severity | Finding | Disposition |
 | --- | --- | --- |
-| HIGH | Active network attacker can replace HTTP receiver/bootstrap JS and obtain pairing credentials; affects `.local` and IP | Accepted by maintainer only for a clearly restricted trusted-network preview. Authenticated HTTPS/WSS/bootstrap remains a broader-release gate. |
+| HIGH | Active network attacker can replace HTTP receiver/bootstrap JS and obtain pairing credentials; affects `.local` and IP | Accepted by maintainer for the clearly restricted private-network v1 proof of concept with explicit warnings. Authenticated HTTPS/WSS/bootstrap remains a gate before claiming protection from active network attackers. See [roadmap](roadmap.md). |
 | MEDIUM | Loopback-only management allowed another local Windows account to fetch pairing secrets/control pairings | Remediated with random in-memory capability, timing-safe cookie check, HttpOnly/SameSite cookie provisioned only by Electron; CSRF token and Origin checks retained. |
 
 Management capability tests cover absent, wrong and exact credentials. Packaged

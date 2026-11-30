@@ -19,4 +19,20 @@ describe('protocol codecs and schemas', () => {
         .eventType,
     ).toBe('SYSTEM_REVOKED');
   });
+
+  it('accepts optional state metadata as a string-keyed object', () => {
+    const event = {
+      v: 1,
+      ts: 1,
+      eventType: 'STATE_UPDATE',
+      revision: '1',
+      state: 'COMPOSING',
+      buffer: { text: 'hello' },
+    };
+    expect(parseProtocolEvent({ ...event, meta: { source: 'grid', count: 2 } })).toMatchObject({
+      meta: { source: 'grid', count: 2 },
+    });
+    expect(parseProtocolEvent(event)).not.toHaveProperty('meta');
+    expect(() => parseProtocolEvent({ ...event, meta: 'invalid' })).toThrow();
+  });
 });

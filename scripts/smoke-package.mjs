@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,12 +48,65 @@ async function bridge(...args) {
 async function launch() {
   app = await electron.launch({ executablePath, args: ['--host'], env, timeout: 30000 });
   const page = await app.firstWindow();
+  page.setDefaultTimeout(15000);
   await page.getByRole('heading', { name: 'AACpipe partner pairing', exact: true }).waitFor();
   return page;
 }
 
-try {
-  let page = await launch();
+async function checkOcrSource() {
+  for (const file of ['aacpipe-ocr.exe', 'aacpipe-bridge.exe', 'tessdata/eng.traineddata']) {
+    await access(path.join(root, 'release', 'win-unpacked', 'ocr', file));
+  }
+  // Keep OCR setup from guessing or capturing any real AAC application on the build machine.
+  await mkdir(path.join(directory, 'ocr'), { recursive: true });
+  await writeFile(
+    path.join(directory, 'ocr', 'profile.json'),
+    JSON.stringify({
+      ProcessName: 'aacpipe-smoke-nonexistent-source',
+      WindowTitle: 'Synthetic source',
+      Width: 800,
+      Height: 500,
+      Bands: [{ X: 10, Y: 10, Width: 780, Height: 100 }],
+      Language: 'eng',
+      BackgroundColours: [-1],
+      AutoShare: false,
+      SoleSource: false,
+    }),
+  );
+  await app.evaluate(({ Menu }) => {
+    const menu = Menu.getApplicationMenu()?.items.find((item) => item.label === 'OCR source');
+    const configure = menu?.submenu?.items.find((item) => item.label === 'Configure OCR...');
+    if (!configure) throw new Error('Packaged OCR setup menu is missing');
+    configure.click();
+  });
+  const ocrSettings = path.join(directory, 'ocr-source.json');
+  for (let attempt = 0; ; attempt++) {
+    try {
+      assert.equal(JSON.parse(await readFile(ocrSettings, 'utf8')).enabled, true);
+      break;
+    } catch (error) {
+      if (attempt === 99) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  await app.evaluate(({ Menu }) => {
+    const menu = Menu.getApplicationMenu()?.items.find((item) => item.label === 'OCR source');
+    const enable = menu?.submenu?.items.find((item) => item.label === 'Enable OCR source');
+    if (!enable?.checked) throw new Error('Packaged OCR opt-in was not reflected in the menu');
+    enable.click();
+  });
+  for (let attempt = 0; ; attempt++) {
+    if (JSON.parse(await readFile(ocrSettings, 'utf8')).enabled === false) break;
+    assert(attempt < 99, 'Disabling the packaged OCR source did not complete');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.focus();
+  });
+  console.log('Packaged OCR: bundled component, configuration menu, enable and disable PASS');
+}
+
+async function checkPublisherFlow(page) {
   const version = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
   assert((await page.textContent('body')).includes(version));
   assert.equal(
@@ -152,6 +205,12 @@ try {
   console.log(
     'Packaged preview smoke: management isolation, QR fallbacks, clipboard, message/clear, show, revoke and restart PASS',
   );
+}
+
+try {
+  const page = await launch();
+  if (!process.argv.includes('--skip-ocr')) await checkOcrSource();
+  if (!process.argv.includes('--ocr-only')) await checkPublisherFlow(page);
 } finally {
   await receiver?.close();
   await app?.close();

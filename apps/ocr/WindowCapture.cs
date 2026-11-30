@@ -63,29 +63,14 @@ internal static class WindowCapture
         return (screen, CaptureMode.Screen);
     }
 
-    // Windows only lets the foreground application change the foreground window. Call this before hiding the OCR
-    // window; if Windows still refuses, input is briefly shared with the foreground thread, which permits it.
+    // Ask before hiding setup. If Windows refuses, capture's visibility checks explain what needs uncovering.
+    // Never attach input queues: doing so can block both apps during unattended startup.
     internal static void BringToFront(WindowTarget target)
     {
         var handle = target.Handle;
         var foreground = GetForegroundWindow();
         if (foreground == handle || GetAncestor(foreground, 3) == handle) return;
-        if (!SetForegroundWindow(handle) || GetForegroundWindow() != handle)
-        {
-            var foregroundThread = GetWindowThreadProcessId(GetForegroundWindow(), out _);
-            var ownThread = GetCurrentThreadId();
-            var attached = foregroundThread != ownThread && AttachThreadInput(ownThread, foregroundThread, true);
-            try
-            {
-                BringWindowToTop(handle);
-                SetForegroundWindow(handle);
-            }
-            finally
-            {
-                if (attached) AttachThreadInput(ownThread, foregroundThread, false);
-            }
-        }
-        Thread.Sleep(300);
+        if (SetForegroundWindow(handle)) Thread.Sleep(300);
     }
 
     // Returns the mode actually used: window capture permanently falls back to screen capture if the app stops providing it.
@@ -112,8 +97,19 @@ internal static class WindowCapture
             EnsureVisible(target, ClientOrigin(target), new Rectangle(Point.Empty, size));
             return true;
         }
+
         catch (InvalidOperationException) { return false; }
     }
+
+    internal static void RequireVisible(WindowTarget target, Size expectedSize, IReadOnlyList<Rectangle> regions)
+    {
+        ClientSize(target, expectedSize);
+        var origin = ClientOrigin(target);
+        foreach (var region in regions) EnsureVisible(target, origin, region);
+    }
+
+    internal static bool IsAvailable(WindowTarget target) =>
+        IsWindow(target.Handle) && GetWindowThreadProcessId(target.Handle, out var pid) != 0 && pid == target.ProcessId;
 
     private static Size ClientSize(WindowTarget target, Size? expectedSize)
     {
@@ -228,14 +224,6 @@ internal static class WindowCapture
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(nint handle);
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool BringWindowToTop(nint handle);
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AttachThreadInput(uint attach, uint attachTo, [MarshalAs(UnmanagedType.Bool)] bool attachInput);
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
 
     private delegate bool EnumWindowCallback(nint handle, nint parameter);
     [StructLayout(LayoutKind.Sequential)]

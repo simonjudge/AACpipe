@@ -25,6 +25,13 @@ Use synthetic text and dummy pairings for reproductions. See
 
 ## Before a broader supported release
 
+The current v1 proof-of-concept scope intentionally retains HTTP on trusted
+private networks, with the warning above. HTTPS or a native receiver is not a
+prerequisite for that limited scope. See the [roadmap](docs/roadmap.md).
+
+Before claiming protection against active network attackers or offering a
+broader security-supported release:
+
 - Add authenticated HTTPS/WSS or an independently authenticated installed
   receiver/bootstrap with verified Publisher identity.
 - Review and test the security boundaries again after that change.
