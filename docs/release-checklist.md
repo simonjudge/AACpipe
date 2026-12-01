@@ -35,9 +35,21 @@ Outputs: `release\AACpipe Setup 0.1.0-preview.1.exe`,
 The Windows preview workflow runs on pushes, relevant pull requests and manual
 dispatch. It repeats package/smoke checks and uploads **Actions artifacts only**.
 Foundation builds and uploads the separate OCR companion. Neither workflow
-produces a public release. See [GitHub Actions builds](development.md#github-actions-builds)
-for manual triggering and downloads.
+creates a GitHub Release; the tag-triggered workflow below creates drafts.
+See [GitHub Actions builds](development.md#github-actions-builds) for manual
+triggering and downloads.
 These are reproducible steps, not a claim of byte-identical NSIS builds.
+
+## Tag-triggered GitHub draft
+
+Push a version tag matching `package.json` (for example, `v0.1.0-preview.1`)
+to run `.github/workflows/release.yml`. The workflow validates the version and
+matching `docs/releases/<version>.md`, runs the package and smoke-test checks,
+then creates a **draft release** with the installer, checksum, licence and
+third-party notices attached. Version tags with a prerelease suffix are marked
+as prereleases. Review the draft and complete the publication checks below
+before publishing it. Branch pushes continue to use the preview workflow and
+do not create GitHub Releases.
 
 ## Must decide/check before publishing
 

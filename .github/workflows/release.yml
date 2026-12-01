@@ -1,0 +1,72 @@
+name: Windows tagged release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Validate tag and release notes
+        id: release-meta
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $package = Get-Content package.json -Raw | ConvertFrom-Json
+          $lockfile = Get-Content package-lock.json -Raw | ConvertFrom-Json -AsHashtable
+          $version = $package.version
+          $expectedTag = "v$version"
+          if ($env:TAG_NAME -ne $expectedTag) {
+            throw "Tag must match package.json version: expected $expectedTag"
+          }
+          if ($lockfile.packages[''].version -ne $version) {
+            throw "package-lock.json version must match package.json version: $version"
+          }
+          $notesPath = "docs/releases/$version.md"
+          if (-not (Test-Path $notesPath)) {
+            throw "Release notes not found: $notesPath"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "notes_path=$notesPath" >> $env:GITHUB_OUTPUT
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run package
+      - run: npm run test:package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aacpipe-windows-${{ steps.release-meta.outputs.version }}
+          if-no-files-found: error
+          path: |
+            release/AACpipe Setup *.exe
+            release/SHA256SUMS.txt
+            LICENSE
+            dist/THIRD-PARTY-NOTICES.txt
+      - name: Create draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: AACpipe ${{ steps.release-meta.outputs.version }}
+          tag_name: ${{ github.ref_name }}
+          draft: true
+          prerelease: ${{ contains(steps.release-meta.outputs.version, '-') }}
+          body_path: ${{ steps.release-meta.outputs.notes_path }}
+          fail_on_unmatched_files: true
+          files: |
+            release/AACpipe Setup *.exe
+            release/SHA256SUMS.txt
+            LICENSE
+            dist/THIRD-PARTY-NOTICES.txt
