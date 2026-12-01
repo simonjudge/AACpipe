@@ -23,7 +23,8 @@ npm run test:package
 ```
 
 The package command builds an unsigned preview even if code-signing certificate
-environment variables are set.
+environment variables are set. It never publishes automatically; the
+tag-triggered workflow creates a draft release after testing.
 
 Quit any running AACpipe first; the smoke test refuses to take over a real
 session. It uses isolated temporary pairing data and an ephemeral loopback port,

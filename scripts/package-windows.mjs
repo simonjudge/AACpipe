@@ -8,7 +8,7 @@ delete env.WIN_CSC_LINK;
 
 const result = spawnSync(
   process.execPath,
-  [require.resolve('electron-builder/cli.js'), '--win', 'nsis'],
+  [require.resolve('electron-builder/cli.js'), '--win', 'nsis', '--publish', 'never'],
   {
     env,
     stdio: 'inherit',
