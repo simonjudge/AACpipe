@@ -150,6 +150,10 @@ async function checkPublisherFlow(page) {
   await app.evaluate(({ clipboard }) => clipboard.clear());
   await page.getByText('Diagnostics (safe to review and share)', { exact: true }).click();
   await page.getByRole('button', { name: 'Copy diagnostics' }).click();
+  await page
+    .getByRole('status')
+    .filter({ hasText: 'Diagnostics copied. Review before sharing.' })
+    .waitFor();
   const diagnostics = await app.evaluate(({ clipboard }) => clipboard.readText());
   assert(diagnostics.includes('Version:'));
   assert(!diagnostics.includes('#p:') && !diagnostics.includes('aacpipe_management='));

@@ -50,7 +50,8 @@ then creates a **draft release** with the installer, checksum, licence and
 third-party notices attached. Version tags with a prerelease suffix are marked
 as prereleases. Review the draft and complete the publication checks below
 before publishing it. Branch pushes continue to use the preview workflow and
-do not create GitHub Releases.
+do not create GitHub Releases. Follow the [step-by-step GitHub release
+instructions](github-release.md) to prepare and push a new version.
 
 ## Must decide/check before publishing
 
