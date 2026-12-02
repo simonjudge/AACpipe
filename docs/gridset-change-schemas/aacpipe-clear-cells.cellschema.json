@@ -7,9 +7,7 @@
     {
       "tool": "add-commands",
       "criteria": {
-        "commandIds": [
-          "Action.Clear"
-        ],
+        "commandIds": ["Action.Clear"],
         "contentTypes": [],
         "insertedText": "",
         "caption": "",

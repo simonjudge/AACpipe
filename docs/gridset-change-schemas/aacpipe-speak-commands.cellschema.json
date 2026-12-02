@@ -7,13 +7,8 @@
     {
       "tool": "add-commands",
       "criteria": {
-        "commandIds": [
-          "Action.Speak",
-          "Action.Enter"
-        ],
-        "contentTypes": [
-          "Workspace/Chat"
-        ],
+        "commandIds": ["Action.Speak", "Action.Enter"],
+        "contentTypes": ["Workspace/Chat"],
         "insertedText": "",
         "caption": "",
         "includeGrids": "",

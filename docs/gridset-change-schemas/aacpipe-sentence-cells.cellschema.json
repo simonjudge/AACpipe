@@ -7,10 +7,7 @@
     {
       "tool": "add-commands",
       "criteria": {
-        "commandIds": [
-          "Action.Punctuation",
-          "Action.Space"
-        ],
+        "commandIds": ["Action.Punctuation", "Action.Space"],
         "contentTypes": [
           "AutoContent/WordList",
           "AutoContent/Chat.History",
